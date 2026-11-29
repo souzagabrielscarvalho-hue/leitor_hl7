@@ -3,6 +3,18 @@
 Versão única para todos os leitores, definida em `shared/versao.py`. Ela aparece na abertura do
 `analisador_<maquina>.log` e no `GET /health`.
 
+## 7.3.1 - 2026-11-28
+
+- URIT-8021: `.exe` compatível com **Windows 7** (32 e 64 bits). O build passava a usar Python 3.13,
+  que não roda no Windows 7. Agora `Comandos/_lib_build.ps1` compila as máquinas da lista
+  `$MaquinasWin7` (hoje só `urit8021`) com Python 3.8.10 32-bit portátil (NuGet `pythonx86`, em
+  `%LOCALAPPDATA%\leitor_hl7\`) e as dependências fixadas em `requirements-win7.txt`. As demais
+  máquinas continuam com o Python de sempre. O mesmo `.exe` roda no Windows 7, 8, 10 e 11.
+- `shared/file_cleanup.py`: anotações `list[str]` trocadas por `typing.List[str]`; teste
+  `tests/test_compat_py38.py` impede código que não roda em Python 3.8 nos módulos da URIT-8021.
+- `build/urit8021/config_urit8021.json`: `depara_codigos` com os itens da 8021A cujo código difere
+  do `attribute_code` do Vida.
+
 ## 7.3.0 - 2026-11-27
 
 - De-para de códigos de exame configurável, agora na **base** (todas as máquinas), pela chave

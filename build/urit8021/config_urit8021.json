@@ -8,5 +8,15 @@
     "tcp_port": 8021,
     "consult_url": "https://apoio.internal.vidaexame.com/api/interfacing/tag?franchise_credential_id={franchise_credential_id}",
     "webhook_url_teste_local": "http://localhost:8039/api/integration/urit-8021?franchise_credential_id={franchise_credential_id}",
-    "consult_url_teste_local": "http://localhost:8039/api/interfacing/tag?franchise_credential_id={franchise_credential_id}"
+    "consult_url_teste_local": "http://localhost:8039/api/interfacing/tag?franchise_credential_id={franchise_credential_id}",
+    "depara_codigos": {
+        "AUR": "ACURI",
+        "TGP/ALT": "TGP",
+        "TGO/AST": "TGO",
+        "BT": "BILIT",
+        "COL": "COT",
+        "CREAT": "CRE",
+        "FAL": "FALC",
+        "TRI": "TRIGL"
+    }
 }

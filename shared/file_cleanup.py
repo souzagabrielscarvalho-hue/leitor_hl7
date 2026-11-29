@@ -15,7 +15,7 @@ import datetime
 import glob
 import shutil
 from threading import Thread
-from typing import Optional
+from typing import List, Optional
 
 
 # ============================================================
@@ -212,12 +212,12 @@ class FileCleanupConfig:
         self.max_file_age_days: int = DEFAULT_MAX_FILE_AGE_DAYS
         self.cleanup_interval: int = DEFAULT_CLEANUP_INTERVAL
         # Lista de diretórios para limpeza por idade
-        self.cleanup_directories: list[str] = []
+        self.cleanup_directories: List[str] = []
         # --- Novos campos para rotação diária de pastas ---
         # Diretório base do analisador (ex: ~/Desktop/AnalisadorMEK7300)
         self.base_dir: Optional[str] = None
         # Pastas a serem arquivadas diariamente em logs/
-        self.daily_rotation_dirs: list[str] = []
+        self.daily_rotation_dirs: List[str] = []
         # Caminho para a pasta logs/ (calculado automaticamente se None)
         self.logs_dir: Optional[str] = None
         # Janela de segurança para gerados/ (minutos)

@@ -1,0 +1,11 @@
+# Build das maquinas que precisam rodar no Windows 7 (hoje: urit8021).
+# Usado pelo Comandos/_lib_build.ps1 com Python 3.8.10 32-bit: Python 3.9+ nao
+# roda no Windows 7. Versoes fixadas porque ainda aceitam Python 3.8.
+pyserial==3.5
+requests==2.32.3
+urllib3==2.2.3
+charset-normalizer==3.4.0
+idna==3.10
+certifi==2024.8.30
+pyinstaller==6.10.0
+pyinstaller-hooks-contrib==2024.8

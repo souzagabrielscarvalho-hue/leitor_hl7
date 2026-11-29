@@ -17,7 +17,53 @@ function Get-ProjectRoot {
     return (Split-Path -Parent $PSScriptRoot)
 }
 
+# Maquinas cujo PC ainda roda Windows 7. Python 3.9+ nao roda no Windows 7, entao
+# estas compilam com Python 3.8.10 32-bit (roda no Windows 7, 8, 10 e 11, 32 e 64
+# bits). As demais continuam com o Python do venv/PATH.
+$MaquinasWin7 = @("urit8021")
+
+$PythonWin7Versao = "3.8.10"
+$PythonWin7Dir    = Join-Path $env:LOCALAPPDATA "leitor_hl7\python38-32"
+$VenvWin7Dir      = Join-Path $env:LOCALAPPDATA "leitor_hl7\venv38-32"
+
+function Resolver-PythonWin7 {
+    # Python portatil do pacote NuGet oficial "pythonx86": nao instala nada no
+    # sistema nem mexe no Python do PATH. Fica no disco local (fora do \\wsl$).
+    $base = Join-Path $PythonWin7Dir "tools\python.exe"
+    if (-not (Test-Path $base)) {
+        Write-Host "  Baixando Python $PythonWin7Versao 32-bit (build Windows 7)..." -ForegroundColor White
+        New-Item -ItemType Directory -Path $PythonWin7Dir -Force | Out-Null
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $zip = Join-Path $PythonWin7Dir "pythonx86.$PythonWin7Versao.zip"
+        Invoke-WebRequest "https://www.nuget.org/api/v2/package/pythonx86/$PythonWin7Versao" -OutFile $zip -UseBasicParsing
+        Expand-Archive -Path $zip -DestinationPath $PythonWin7Dir -Force
+        Remove-Item -Force $zip
+        if (-not (Test-Path $base)) { throw "Python $PythonWin7Versao nao encontrado apos extrair o pacote." }
+    }
+
+    $venv = Join-Path $VenvWin7Dir "Scripts\python.exe"
+    if (-not (Test-Path $venv)) {
+        Write-Host "  Criando venv Windows 7 em $VenvWin7Dir..." -ForegroundColor White
+        $r = Invoke-Nativo $base @("-m", "venv", $VenvWin7Dir)
+        if ($r.Codigo -ne 0) { throw "Falha ao criar o venv Windows 7: $($r.Saida | Select-Object -Last 3)" }
+    }
+
+    # Sempre confere as dependencias fixadas (rapido quando ja estao instaladas).
+    $req = Join-Path (Get-ProjectRoot) "requirements-win7.txt"
+    $r = Invoke-Nativo $venv @("-m", "pip", "install", "--disable-pip-version-check", "-q", "-r", $req)
+    if ($r.Codigo -ne 0) {
+        $r.Saida | Select-Object -Last 10 | ForEach-Object { Write-Host "       $_" -ForegroundColor DarkGray }
+        throw "Falha ao instalar requirements-win7.txt no venv Windows 7."
+    }
+    return $venv
+}
+
 function Resolver-Python {
+    param([string]$Nome = "")
+    if ($MaquinasWin7 -contains $Nome.ToLower()) {
+        Write-Host "  (${Nome}: build Windows 7, Python $PythonWin7Versao 32-bit)" -ForegroundColor DarkGray
+        return Resolver-PythonWin7
+    }
     $venv = Join-Path (Get-ProjectRoot) "venv\Scripts\python.exe"
     if (Test-Path $venv) { return $venv }
     $sis = Get-Command python -ErrorAction SilentlyContinue
@@ -48,7 +94,7 @@ function Invoke-Nativo {
 function Compilar {
     param([string]$Nome, [string]$SpecDir, [string]$DestDir, [bool]$VerificarImport = $true)
 
-    $python  = Resolver-Python
+    $python  = Resolver-Python $Nome
     $logDir  = Join-Path (Get-ProjectRoot) "build_logs"
     New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 

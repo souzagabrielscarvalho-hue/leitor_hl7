@@ -339,6 +339,9 @@ Os analisadores criam as seguintes pastas na Área de Trabalho do usuário:
 
 Python 3.13+ e as dependências de `requirements.txt` (o `build_all.ps1` instala o que faltar):
 
+> **Windows 7 (URIT-8021A):** Python 3.9+ não roda no Windows 7. O `urit8021.exe` é compilado com Python 3.8.10 32-bit (lista `$MaquinasWin7` em `Comandos/_lib_build.ps1`, dependências em `requirements-win7.txt`). O build baixa esse Python portátil sozinho na primeira vez, em `%LOCALAPPDATA%\leitor_hl7\`. O `.exe` resultante roda no Windows 7 (SP1 com a atualização KB2533623), 8, 10 e 11. Código usado pela URIT-8021 não pode usar recurso de Python 3.9+ (`tests/test_compat_py38.py` verifica).
+
+
 - `pyserial`
 - `requests`
 - `pillow` (conversão das imagens BMP do BH5100 para PNG)
