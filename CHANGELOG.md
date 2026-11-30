@@ -3,6 +3,27 @@
 Versão única para todos os leitores, definida em `shared/versao.py`. Ela aparece na abertura do
 `analisador_<maquina>.log` e no `GET /health`.
 
+## 7.6.0 - 2026-11-30
+
+- Pasta raiz: as pastas de trabalho das máquinas (`Analisador<MAQUINA>` com `gerados/`, `enviados/`, `logs/` e o
+  `analisador_<maquina>.log`) ficam **sempre na Área de Trabalho**, independentemente da pasta raiz. A pasta raiz
+  agora só muda onde ficam os `config_<maquina>.json`, o `leitor_painel.json` e o log do painel (`<raiz>\Painel`).
+  Trocar a raiz copia só os configs; não move mais os exames pendentes de `gerados/`. O painel não oferece mais a
+  opção de pôr os dados das máquinas na raiz (textos do assistente, de Configurações > Pasta raiz e das notas
+  ajustados). Removida a variável `LEITOR_HL7_DADOS_DIR`; `config_loader.pasta_dados()` retorna sempre a Área de
+  Trabalho.
+
+## 7.5.0 - 2026-11-27
+
+- Painel: o de-para de códigos de exame agora é editado na interface, sem abrir o JSON na mão. Aparece na seção
+  "Códigos de exame" do config, só nas máquinas que o aplicam (CA-150, URIT-8021A e PKL). O botão "Editar códigos…"
+  abre uma tabela de dois campos por linha (código na máquina → código no Vida), com adicionar e remover; o resumo
+  mostra quantos códigos estão convertidos. Ao salvar, espaços são retirados e o painel recusa par pela metade,
+  código da máquina repetido ou valor que não seja uma lista de pares (`shared/painel/config.py`, `janela.py`).
+- Para o editor aparecer, a URIT-8021A e o PKL passam a declarar `depara_codigos` (vazio) nos `CONFIG_DEFAULTS`,
+  como a CA-150 já fazia. O comportamento dos leitores não muda: o de-para continua lido pela base e aplicado no
+  envio e na consulta; configs sem a chave seguem com de-para vazio.
+
 ## 7.4.0 - 2026-11-27
 
 - Leitor universal `leitor.exe` (`universal/leitor.py`): um .exe para todas as máquinas, com painel em janela

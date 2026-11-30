@@ -34,9 +34,10 @@ Responda, comente o código e escreva commits em português do Brasil.
 
 ### 1. Todo passo vai para o log de execução
 
-- O log é o arquivo de texto `Desktop\Analisador<MAQUINA>\analisador_<maquina>.log` (ou `<raiz>\Analisador<MAQUINA>`
-  com a pasta raiz do leitor universal; use `config_loader.pasta_dados()`), gravado pelo `logging`. Os dias
-  anteriores (e o trecho de abertura) ficam em `logs\`.
+- O log é o arquivo de texto `Desktop\Analisador<MAQUINA>\analisador_<maquina>.log`, gravado pelo `logging`. As
+  pastas `Analisador<MAQUINA>` ficam sempre na Área de Trabalho (`config_loader.pasta_dados()`), mesmo com a pasta
+  raiz do leitor universal (ela só muda onde ficam os configs e o log do painel). Os dias anteriores (e o trecho de
+  abertura) ficam em `logs\`.
 - Cada etapa, **com sucesso ou com falha**, deixa uma linha: recebeu da máquina, consultou, respondeu à máquina, a
   máquina confirmou, enviou ao lab-apoio, o que foi gravado e o que ficou de fora. Use `✓` para sucesso e `✗` para
   falha, e cite a etiqueta.
@@ -79,7 +80,7 @@ Responda, comente o código e escreva commits em português do Brasil.
 ### 5. Sempre deixar o número da versão
 
 - A versão é uma só para todos os leitores, em `shared/versao.py` (`VERSAO`), no formato MAJOR.MINOR.PATCH. A atual
-  é **7.4.0**.
+  é **7.6.0**.
 - Toda mudança que gera `.exe` novo sobe a versão (MAJOR: muda a instalação, como config, rota ou protocolo;
   MINOR: função nova; PATCH: correção) e ganha uma entrada no `CHANGELOG.md`.
 - A versão aparece na abertura do log (`Analisador <MAQUINA> - Serviço de Integração - versão X.Y.Z`) e no

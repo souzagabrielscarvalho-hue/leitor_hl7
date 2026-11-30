@@ -28,14 +28,16 @@ CHAVES_OPCIONAIS = (
 
 
 VARIAVEL_PASTA_CONFIG = "LEITOR_HL7_CONFIG_DIR"
-# Pasta raiz escolhida no painel do leitor universal: as pastas de trabalho
-# (Analisador<MAQUINA>) ficam nela em vez da Área de Trabalho.
-VARIAVEL_PASTA_DADOS = "LEITOR_HL7_DADOS_DIR"
 
 
 def pasta_dados() -> str:
-    """Onde ficam as pastas Analisador<MAQUINA>: a pasta raiz, se definida; senão a Área de Trabalho."""
-    return os.environ.get(VARIAVEL_PASTA_DADOS) or os.path.join(os.path.expanduser("~"), "Desktop")
+    """
+    Onde ficam as pastas de trabalho Analisador<MAQUINA> (gerados/, enviados/,
+    logs/): sempre na Área de Trabalho. A pasta raiz do painel só muda onde ficam
+    os config_<maquina>.json e o log do painel; os dados das máquinas não saem
+    da Área de Trabalho.
+    """
+    return os.path.join(os.path.expanduser("~"), "Desktop")
 
 
 def _get_app_dir(analisador_nome: str) -> str:

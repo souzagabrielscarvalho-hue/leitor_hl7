@@ -1,16 +1,18 @@
 """
-Pasta raiz do leitor universal: uma pasta só para tudo o que o programa grava.
+Pasta raiz do leitor universal: uma pasta só para o que o painel grava.
 
 Com a raiz definida (Configurações > Pasta raiz do programa), ficam nela:
 - os config_<maquina>.json (das máquinas que não têm pasta própria) e o
   leitor_painel.json;
-- as pastas de trabalho Analisador<MAQUINA> (gerados/, enviados/, logs/...);
 - o log do painel, em <raiz>/Painel.
 
-Sem raiz, nada muda: configs ao lado do leitor.exe e dados na Área de
+As pastas de trabalho Analisador<MAQUINA> (gerados/, enviados/, logs/) ficam
+SEMPRE na Área de Trabalho, com ou sem pasta raiz.
+
+Sem raiz, nada muda: configs ao lado do leitor.exe e log do painel na Área de
 Trabalho. A escolha fica em leitor_raiz.json, ao lado do leitor.exe (o único
-arquivo que não pode ir para a raiz). O painel repassa a raiz às máquinas pelas
-variáveis de ambiente do config_loader.
+arquivo que não pode ir para a raiz). O painel repassa a pasta dos configs às
+máquinas pela variável de ambiente do config_loader.
 """
 
 import json
@@ -19,7 +21,7 @@ import os
 import sys
 from typing import Optional
 
-from shared.config_loader import VARIAVEL_PASTA_CONFIG, VARIAVEL_PASTA_DADOS
+from shared.config_loader import VARIAVEL_PASTA_CONFIG
 
 ARQUIVO = "leitor_raiz.json"
 
@@ -65,20 +67,17 @@ def gravar(raiz: str, programa: Optional[str] = None) -> bool:
 
 
 def aplicar(raiz: str) -> None:
-    """Põe a raiz no ambiente deste processo (e das máquinas que ele abrir)."""
+    """Põe a pasta dos configs no ambiente deste processo (e das máquinas que ele abrir)."""
     if raiz:
         os.environ[VARIAVEL_PASTA_CONFIG] = raiz
-        os.environ[VARIAVEL_PASTA_DADOS] = raiz
     else:
         os.environ.pop(VARIAVEL_PASTA_CONFIG, None)
-        os.environ.pop(VARIAVEL_PASTA_DADOS, None)
 
 
 def aplicar_se_ausente(raiz: str) -> None:
     """Máquina aberta fora do painel: usa a raiz sem passar por cima do que o painel já mandou."""
     if raiz:
         os.environ.setdefault(VARIAVEL_PASTA_CONFIG, raiz)
-        os.environ.setdefault(VARIAVEL_PASTA_DADOS, raiz)
 
 
 def pasta_painel(raiz: str) -> str:

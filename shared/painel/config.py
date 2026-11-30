@@ -68,6 +68,11 @@ CAMPOS: Dict[str, Dict[str, Any]] = {
         "grupo": "apoio", "rotulo": "Token das imagens", "tipo": "segredo",
         "ajuda": "Vazio desliga o envio das imagens.",
     },
+    "depara_codigos": {
+        "grupo": "exames", "rotulo": "De-para de códigos", "tipo": "depara",
+        "ajuda": "Converte o código do exame entre a máquina e o Vida (no envio e na consulta). "
+                 "À esquerda o código como está na máquina; à direita o código cadastrado no Vida.",
+    },
 }
 
 # Chaves que não podem vir preenchidas de fábrica: identificam a unidade.
@@ -87,6 +92,10 @@ def chaves(maquina_id: str) -> List[str]:
     """Chaves que o config_loader grava para a máquina, na ordem da tela."""
     defaults = maquinas.config_defaults(maquina_id)
     presentes = set(CHAVES_BASE) | {c for c in CHAVES_OPCIONAIS if c in defaults}
+    # O de-para só aparece nas máquinas que o declaram nos defaults (as que
+    # aplicam a conversão: CA-150, URIT-8021A e PKL). Hemogramas não o usam.
+    if "depara_codigos" in defaults:
+        presentes.add("depara_codigos")
     return [c for c in CAMPOS if c in presentes]
 
 
@@ -207,7 +216,38 @@ def validar(maquina_id: str, valores: Dict[str, Any]) -> Tuple[Dict[str, Any], D
         if chave in conhecidas:
             limpos[chave] = texto(chave)
 
+    if "depara_codigos" in conhecidas:
+        limpos["depara_codigos"], erro_depara = _normalizar_depara(valores.get("depara_codigos"))
+        if erro_depara:
+            erros["depara_codigos"] = erro_depara
+
     return limpos, erros
+
+
+def _normalizar_depara(bruto: Any) -> Tuple[Dict[str, str], Optional[str]]:
+    """
+    Limpa o de-para {código da máquina: código do Vida}: tira espaços, ignora
+    pares totalmente vazios e recusa par pela metade ou código repetido.
+    Devolve (de-para limpo, mensagem de erro ou None).
+    """
+    if bruto in (None, ""):
+        return {}, None
+    if not isinstance(bruto, dict):
+        return {}, "De-para inválido: use pares de código da máquina → código do Vida."
+    limpo: Dict[str, str] = {}
+    incompleto = False
+    for maq, vida in bruto.items():
+        cod_maq = ("" if maq is None else str(maq)).strip()
+        cod_vida = ("" if vida is None else str(vida)).strip()
+        if not cod_maq and not cod_vida:
+            continue
+        if not cod_maq or not cod_vida:
+            incompleto = True
+            continue
+        limpo[cod_maq] = cod_vida
+    if incompleto:
+        return limpo, "Cada linha precisa do código da máquina e do código do Vida."
+    return limpo, None
 
 
 def pronta(maquina_id: str, pasta: Optional[str] = None) -> Tuple[bool, str]:

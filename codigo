@@ -3,7 +3,7 @@
 # Gera o .exe de TODAS as maquinas
 /home/gabriel/Vida-Exame/leitor_hl7/Comandos/build.sh todas
 
-# Gera o leitor.exe (leitor universal: painel + todas as maquinas)
+# Compila o PAINEL (leitor.exe unico que une todas as maquinas num so .exe)
 /home/gabriel/Vida-Exame/leitor_hl7/Comandos/build.sh leitor
 
 # Gera o .exe de UMA maquina (troque o nome no final)

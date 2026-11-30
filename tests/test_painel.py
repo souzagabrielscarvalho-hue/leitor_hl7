@@ -21,7 +21,7 @@ import leitor  # noqa: E402
 from shared import maquinas  # noqa: E402
 from shared.health_server import HealthServer  # noqa: E402
 from shared.painel import acesso, atualizacao, config, inicializacao, portas, processos, raiz  # noqa: E402
-from shared.config_loader import VARIAVEL_PASTA_CONFIG, VARIAVEL_PASTA_DADOS  # noqa: E402
+from shared.config_loader import VARIAVEL_PASTA_CONFIG  # noqa: E402
 from shared.painel.processos import Gerenciador  # noqa: E402
 from shared.painel.nucleo import Painel  # noqa: E402
 
@@ -223,6 +223,32 @@ class TestConfig(ComPastas):
         bh = dict(config.ler("bh5100", self.pasta)["valores"], franchise_credential_id=UUID_TESTE,
                   modo="tcp", com_port="", tcp_port=5100)
         self.assertEqual(config.validar("bh5100", bh)[1], {})
+
+    def test_depara_so_nas_maquinas_que_o_aplicam(self):
+        com = {"ca150", "urit8021", "pkl"}
+        for m in maquinas.MAQUINAS:
+            chaves = [c["chave"] for c in config.ler(m.id, self.pasta)["campos"]]
+            self.assertEqual("depara_codigos" in chaves, m.id in com, m.id)
+
+    def test_depara_limpo_e_salvo(self):
+        v = valores_ca150(depara_codigos={" HDLE ": " HDL ", "TGOE": "TGO"})
+        limpos, erros = config.validar("ca150", v)
+        self.assertEqual(erros, {})
+        self.assertEqual(limpos["depara_codigos"], {"HDLE": "HDL", "TGOE": "TGO"})
+        self.assertTrue(config.salvar("ca150", v, self.pasta)["ok"])
+        gravado = json.loads(ler(config.caminho_config("ca150", self.pasta)))
+        self.assertEqual(gravado["depara_codigos"], {"HDLE": "HDL", "TGOE": "TGO"})
+
+    def test_depara_par_pela_metade_e_recusado(self):
+        erros = config.validar("ca150", valores_ca150(depara_codigos={"HDLE": ""}))[1]
+        self.assertIn("depara_codigos", erros)
+
+    def test_depara_invalido_quando_nao_e_objeto(self):
+        erros = config.validar("ca150", valores_ca150(depara_codigos=["HDLE"]))[1]
+        self.assertIn("depara_codigos", erros)
+
+    def test_depara_vazio_e_valido(self):
+        self.assertEqual(config.validar("ca150", valores_ca150(depara_codigos={}))[1], {})
 
 
 def porta_fake(porta, vid=None, pid=None, serie="", local="", descricao=""):
@@ -567,8 +593,7 @@ class TestRaizEInicio(ComPastas):
 
     def setUp(self):
         super().setUp()
-        for var in (VARIAVEL_PASTA_CONFIG, VARIAVEL_PASTA_DADOS):
-            os.environ.pop(var, None)  # o patch.dict do ComPastas restaura no fim
+        os.environ.pop(VARIAVEL_PASTA_CONFIG, None)  # o patch.dict do ComPastas restaura no fim
         patcher = mock.patch.object(processos, "health", return_value=None)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -589,7 +614,7 @@ class TestRaizEInicio(ComPastas):
         self.assertEqual(maquinas.pasta_base("ca150"), os.path.join(self.home, "Desktop", "AnalisadorCA150"))
         self.assertEqual(raiz.pasta_painel(""), os.path.join(self.home, "Desktop", "LeitorHL7"))
 
-    def test_trocar_raiz_copia_configs_e_leva_os_pendentes(self):
+    def test_trocar_raiz_copia_configs_e_mantem_dados_no_desktop(self):
         self.adicionar("ca150")
         gerados = os.path.join(self.home, "Desktop", "AnalisadorCA150", "gerados")
         os.makedirs(gerados)
@@ -598,7 +623,6 @@ class TestRaizEInicio(ComPastas):
 
         r = self.painel.trocar_raiz(self.nova)
         self.assertTrue(r["ok"], r)
-        self.assertEqual(r["movidos"], 1)
         self.assertIn("config_ca150.json", r["copiados"])
         self.assertEqual(self.painel.raiz(), self.nova)
         self.assertEqual(self.painel.pasta_config, self.nova)
@@ -606,10 +630,10 @@ class TestRaizEInicio(ComPastas):
         self.assertEqual(self.painel.pasta_de("ca150"), self.nova)
         self.assertTrue(os.path.exists(os.path.join(self.nova, "config_ca150.json")))
         self.assertTrue(os.path.exists(os.path.join(self.pasta, "config_ca150.json")))  # original fica
-        self.assertEqual(os.listdir(gerados), [])
-        self.assertEqual(os.listdir(maquinas.pasta_gerados("ca150")), ["exame.hl7"])
-        self.assertEqual(maquinas.pasta_base("ca150"), os.path.join(self.nova, "AnalisadorCA150"))
-        self.assertEqual(os.environ[VARIAVEL_PASTA_DADOS], self.nova)
+        # Os dados das máquinas não saem da Área de Trabalho.
+        self.assertEqual(os.listdir(gerados), ["exame.hl7"])
+        self.assertEqual(maquinas.pasta_base("ca150"), os.path.join(self.home, "Desktop", "AnalisadorCA150"))
+        self.assertNotIn("AnalisadorCA150", os.listdir(self.nova))
         # Painel aberto de novo (outro processo) lê a mesma raiz.
         self.assertEqual(raiz.ler(self.pasta), self.nova)
 
@@ -627,7 +651,7 @@ class TestRaizEInicio(ComPastas):
         self.assertTrue(self.painel.trocar_raiz("")["ok"])
         self.assertEqual(self.painel.raiz(), "")
         self.assertEqual(self.painel.pasta_config, self.pasta)
-        self.assertNotIn(VARIAVEL_PASTA_DADOS, os.environ)
+        self.assertNotIn(VARIAVEL_PASTA_CONFIG, os.environ)
 
     def test_trocar_raiz_exige_admin_e_maquinas_paradas(self):
         self.adicionar("ca150")
@@ -644,7 +668,8 @@ class TestRaizEInicio(ComPastas):
         os.environ[VARIAVEL_PASTA_CONFIG] = "/pasta/da/maquina"
         raiz.aplicar_se_ausente(self.nova)
         self.assertEqual(os.environ[VARIAVEL_PASTA_CONFIG], "/pasta/da/maquina")
-        self.assertEqual(os.environ[VARIAVEL_PASTA_DADOS], self.nova)
+        # Os dados das máquinas não dependem mais de variável de ambiente: sempre na Área de Trabalho.
+        self.assertEqual(maquinas.pasta_base("ca150"), os.path.join(self.home, "Desktop", "AnalisadorCA150"))
 
     def test_iniciar_com_o_windows(self):
         self.assertEqual(self.painel.inicio_automatico(), {"suportado": True, "ativo": False, "outro_exe": ""})
@@ -904,6 +929,44 @@ class TestJanelaQt(ComPastas):
         self.esperar(lambda: self.janela.pagina_maquina.bt_iniciar.isEnabled())
         # O modelo sai da lista de adicionar.
         self.assertEqual(pagina.modelo.findData("ca150"), -1)
+
+    def test_form_mostra_depara_so_onde_se_aplica(self):
+        pagina = self.janela.pagina_adicionar
+        pagina.modelo.setCurrentIndex(pagina.modelo.findData("ca150"))
+        self.assertIn("depara_codigos", pagina.form.editores)
+        pagina.modelo.setCurrentIndex(pagina.modelo.findData("bh5100"))
+        self.assertNotIn("depara_codigos", pagina.form.editores)
+
+    def test_editor_depara_limpa_e_recusa_erros(self):
+        from PySide6.QtWidgets import QDialog
+        from shared.painel import tema
+        from shared.painel.janela import DialogoDepara, EditorDepara
+        c = tema.CLARO
+        self.assertEqual(EditorDepara(c, {"HDLE": "HDL"}).valor(), {"HDLE": "HDL"})
+
+        # Espaços somem e os pares válidos passam.
+        ok = DialogoDepara(self.janela, c, {"HDLE": "HDL"})
+        self.addCleanup(ok.close)
+        ok._nova_linha(" TGOE ", " TGO ")
+        ok._confirmar()
+        self.assertEqual(ok.result(), QDialog.DialogCode.Accepted)
+        self.assertEqual(ok.valor(), {"HDLE": "HDL", "TGOE": "TGO"})
+
+        # Par pela metade é recusado, sem fechar o diálogo.
+        meio = DialogoDepara(self.janela, c, {})
+        self.addCleanup(meio.close)
+        meio._nova_linha("HDLE", "")
+        meio._confirmar()
+        self.assertNotEqual(meio.result(), QDialog.DialogCode.Accepted)
+        self.assertFalse(meio.erro.isHidden())
+
+        # Código da máquina repetido é recusado.
+        dup = DialogoDepara(self.janela, c, {})
+        self.addCleanup(dup.close)
+        dup._nova_linha("HDLE", "HDL")
+        dup._nova_linha("HDLE", "OUTRO")
+        dup._confirmar()
+        self.assertNotEqual(dup.result(), QDialog.DialogCode.Accepted)
 
     def test_adicionar_com_arquivo_existente_e_so_leitura(self):
         outra = os.path.join(self.home, "outra")

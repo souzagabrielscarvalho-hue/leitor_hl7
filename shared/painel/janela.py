@@ -331,6 +331,146 @@ class ItemFerramenta(QWidget):
 # CONFIGURAÇÃO
 # ═══════════════════════════════════════════════════════════
 
+class DialogoDepara(QDialog):
+    """Edita o de-para de códigos de exame numa tabela de dois campos por linha."""
+
+    def __init__(self, parent: QWidget, c: Dict[str, str], valor: Dict[str, str]) -> None:
+        super().__init__(parent)
+        self.c = c
+        self._resultado: Dict[str, str] = dict(valor or {})
+        self.setWindowTitle("De-para de códigos de exame")
+        self.setMinimumWidth(480)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+
+        ajuda = rotulo(
+            "À esquerda, o código como aparece na máquina; à direita, o código cadastrado no Vida. "
+            "O leitor converte um no outro no envio dos resultados e na consulta por etiqueta.", "Ajuda")
+        ajuda.setWordWrap(True)
+        lay.addWidget(ajuda)
+
+        self.tabela = QTableWidget(0, 2)
+        self.tabela.setHorizontalHeaderLabels(["Código na máquina", "Código no Vida"])
+        self.tabela.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.tabela.verticalHeader().setVisible(False)
+        self.tabela.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        lay.addWidget(self.tabela)
+        for maq, vida in sorted((valor or {}).items()):
+            self._nova_linha(str(maq), str(vida))
+
+        acoes = QHBoxLayout()
+        bt_add = QPushButton(tema.icone("mais", c["texto"]), "Adicionar código")
+        bt_add.clicked.connect(lambda: self._nova_linha())
+        self.bt_rem = QPushButton(tema.icone("remover", c["texto"]), "Remover selecionado")
+        self.bt_rem.clicked.connect(self._remover)
+        acoes.addWidget(bt_add)
+        acoes.addWidget(self.bt_rem)
+        acoes.addStretch(1)
+        lay.addLayout(acoes)
+
+        self.erro = rotulo(nome="Erro")
+        self.erro.setWordWrap(True)
+        lay.addWidget(self.erro)
+        self.erro.hide()
+
+        botoes = QHBoxLayout()
+        botoes.addStretch(1)
+        cancelar = QPushButton("Cancelar")
+        cancelar.clicked.connect(self.reject)
+        self.bt_ok = QPushButton(tema.icone("salvar", c["destaque_texto"], 14), "Aplicar")
+        definir_prop(self.bt_ok, "papel", "primario")
+        self.bt_ok.setDefault(True)
+        self.bt_ok.clicked.connect(self._confirmar)
+        botoes.addWidget(cancelar)
+        botoes.addWidget(self.bt_ok)
+        lay.addLayout(botoes)
+
+    def _nova_linha(self, maq: str = "", vida: str = "") -> None:
+        linha = self.tabela.rowCount()
+        self.tabela.insertRow(linha)
+        self.tabela.setItem(linha, 0, QTableWidgetItem(maq))
+        self.tabela.setItem(linha, 1, QTableWidgetItem(vida))
+        if not maq and not vida:
+            self.tabela.setCurrentCell(linha, 0)
+            self.tabela.editItem(self.tabela.item(linha, 0))
+
+    def _remover(self) -> None:
+        linhas = sorted({i.row() for i in self.tabela.selectedIndexes()}, reverse=True)
+        if not linhas and self.tabela.rowCount():
+            linhas = [self.tabela.rowCount() - 1]
+        for linha in linhas:
+            self.tabela.removeRow(linha)
+
+    def _texto(self, linha: int, coluna: int) -> str:
+        item = self.tabela.item(linha, coluna)
+        return item.text().strip() if item else ""
+
+    def _confirmar(self) -> None:
+        resultado: Dict[str, str] = {}
+        for linha in range(self.tabela.rowCount()):
+            cod_maq, cod_vida = self._texto(linha, 0), self._texto(linha, 1)
+            if not cod_maq and not cod_vida:
+                continue
+            if not cod_maq or not cod_vida:
+                self._mostrar_erro(f"Linha {linha + 1}: preencha o código da máquina e o do Vida.")
+                return
+            if cod_maq in resultado:
+                self._mostrar_erro(f"O código da máquina {cod_maq!r} aparece em mais de uma linha.")
+                return
+            resultado[cod_maq] = cod_vida
+        self._resultado = resultado
+        self.accept()
+
+    def _mostrar_erro(self, texto: str) -> None:
+        self.erro.setText(f"⚠ {texto}")
+        self.erro.show()
+
+    def valor(self) -> Dict[str, str]:
+        return dict(self._resultado)
+
+
+class EditorDepara(QWidget):
+    """Campo do de-para no formulário: resumo + botão que abre o DialogoDepara."""
+
+    alterado = Signal()
+
+    def __init__(self, c: Dict[str, str], valor: Any) -> None:
+        super().__init__()
+        self.c = c
+        self._valor: Dict[str, str] = dict(valor) if isinstance(valor, dict) else {}
+        hl = QHBoxLayout(self)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(8)
+        self.bt = QPushButton(tema.icone("config", c["texto"]), "Editar códigos…")
+        self.bt.clicked.connect(self._abrir)
+        self.resumo = rotulo(nome="Ajuda")
+        hl.addWidget(self.bt)
+        hl.addWidget(self.resumo, 1)
+        self._atualizar_resumo()
+
+    def _atualizar_resumo(self) -> None:
+        n = len(self._valor)
+        if not n:
+            texto = "Nenhum código convertido."
+        else:
+            exemplo = ", ".join(f"{m}→{v}" for m, v in list(self._valor.items())[:3])
+            if n > 3:
+                exemplo += ", …"
+            texto = f"{n} código convertido ({exemplo})." if n == 1 else f"{n} códigos convertidos ({exemplo})."
+        self.resumo.setText(texto)
+
+    def valor(self) -> Dict[str, str]:
+        return dict(self._valor)
+
+    def _abrir(self) -> None:
+        dialogo = DialogoDepara(self, self.c, self._valor)
+        if dialogo.exec() == QDialog.DialogCode.Accepted:
+            self._valor = dialogo.valor()
+            self._atualizar_resumo()
+            self.alterado.emit()
+
+
 class FormConfig(QWidget):
     """Grade de propriedades do config_<maquina>.json, montada pelos campos do núcleo."""
 
@@ -450,7 +590,8 @@ class FormConfig(QWidget):
         else:
             self.aviso.hide()
 
-        grupos = [("maquina", "Conexão com o equipamento"), ("apoio", "Integração com o lab-apoio")]
+        grupos = [("maquina", "Conexão com o equipamento"), ("apoio", "Integração com o lab-apoio"),
+                  ("exames", "Códigos de exame")]
         for grupo, titulo in grupos:
             campos = [c for c in dados["campos"] if c["grupo"] == grupo]
             if not campos:
@@ -559,6 +700,10 @@ class FormConfig(QWidget):
             hl.addWidget(ed, 1)
             hl.addWidget(ver)
             vl.addWidget(caixa)
+        elif tipo == "depara":
+            ed = EditorDepara(self.c, valor)
+            ed.alterado.connect(self._mudou)
+            vl.addWidget(ed)
         else:
             ed = QLineEdit("" if valor is None else str(valor))
             ed.setCursorPosition(0)  # URL longa: mostra o começo
@@ -597,6 +742,8 @@ class FormConfig(QWidget):
                 v[chave] = ed.currentData()
             elif tipo == "porta":
                 v[chave] = ed.currentText().split(" — ")[0].strip()
+            elif tipo == "depara":
+                v[chave] = ed.valor()
             elif tipo == "numero":
                 texto = ed.text().strip()
                 v[chave] = int(texto) if texto.isdigit() else texto
@@ -1483,9 +1630,9 @@ class DialogoRaiz(QDialog):
         lay.setSpacing(10)
         lay.addWidget(rotulo("Pasta raiz do programa", "CabecaNome"))
         texto = rotulo(
-            "Uma pasta para tudo o que o leitor grava: os config_&lt;maquina&gt;.json, a lista de equipamentos "
-            "(leitor_painel.json), as pastas Analisador&lt;MAQUINA&gt; (gerados, enviados, logs) e o log do painel. "
-            "Vazio = padrão: configs ao lado do leitor.exe e dados na Área de Trabalho.", "Ajuda")
+            "Uma pasta para o que o painel grava: os config_&lt;maquina&gt;.json, a lista de equipamentos "
+            "(leitor_painel.json) e o log do painel. As pastas Analisador&lt;MAQUINA&gt; (gerados, enviados, logs) "
+            "ficam sempre na Área de Trabalho. Vazio = padrão: configs ao lado do leitor.exe.", "Ajuda")
         texto.setWordWrap(True)
         texto.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(texto)
@@ -1493,7 +1640,7 @@ class DialogoRaiz(QDialog):
         caixa = QHBoxLayout()
         self.pasta = QLineEdit(painel.raiz())
         self.pasta.setProperty("mono", True)
-        self.pasta.setPlaceholderText("Padrão (ao lado do leitor.exe e Área de Trabalho)")
+        self.pasta.setPlaceholderText("Padrão (configs ao lado do leitor.exe)")
         procurar = QPushButton(tema.icone("pasta", c["texto"], 14), "Procurar…")
         procurar.clicked.connect(self._procurar)
         padrao = QPushButton("Usar padrão")
@@ -1503,9 +1650,9 @@ class DialogoRaiz(QDialog):
         caixa.addWidget(padrao)
         lay.addLayout(caixa)
 
-        nota = rotulo("Ao aplicar: os configs e a lista vão para a pasta nova (o que já existir lá é usado como está) e "
-                      "os exames ainda não enviados de gerados/ são levados junto. O histórico (enviados, logs) fica "
-                      "na pasta antiga. As máquinas precisam estar paradas.", "Ajuda")
+        nota = rotulo("Ao aplicar: os configs e a lista vão para a pasta nova (o que já existir lá é usado como está). "
+                      "Os dados das máquinas (gerados, enviados, logs) continuam na Área de Trabalho. "
+                      "As máquinas precisam estar paradas.", "Ajuda")
         nota.setWordWrap(True)
         lay.addWidget(nota)
         self.retorno = Faixa(c)
@@ -1594,9 +1741,9 @@ class DialogoPrimeiroUso(QDialog):
         l2.setContentsMargins(0, 0, 0, 0)
         l2.setSpacing(10)
         l2.addWidget(rotulo("Pasta raiz do programa", "CabecaNome"))
-        t2 = rotulo("Onde o leitor guarda tudo: configs dos equipamentos, a lista de equipamentos, as pastas "
-                    "Analisador&lt;MAQUINA&gt; (gerados, enviados, logs) e o log do painel. Dá para trocar depois em "
-                    "Configurações &gt; Pasta raiz do programa.", "Ajuda")
+        t2 = rotulo("Onde o painel guarda os configs dos equipamentos, a lista de equipamentos e o log do painel. "
+                    "As pastas Analisador&lt;MAQUINA&gt; (gerados, enviados, logs) ficam sempre na Área de Trabalho. "
+                    "Dá para trocar depois em Configurações &gt; Pasta raiz do programa.", "Ajuda")
         t2.setWordWrap(True)
         t2.setTextFormat(Qt.TextFormat.RichText)
         l2.addWidget(t2)
@@ -1611,7 +1758,7 @@ class DialogoPrimeiroUso(QDialog):
         caixa.addWidget(procurar)
         caixa.addWidget(self.bt_criar)
         l2.addLayout(caixa)
-        self.padrao = QCheckBox("Não usar pasta raiz (configs ao lado do leitor.exe, dados na Área de Trabalho)")
+        self.padrao = QCheckBox("Não usar pasta raiz (configs ao lado do leitor.exe)")
         self.padrao.toggled.connect(lambda on: self.pasta.setEnabled(not on))
         l2.addWidget(self.padrao)
         l2.addStretch(1)

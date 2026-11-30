@@ -25,7 +25,6 @@ import threading
 from typing import Any, Dict, List, Optional
 
 from shared import maquinas
-from shared.config_loader import pasta_dados
 from shared.painel import acesso, config, inicializacao, portas, raiz
 from shared.painel.processos import Gerenciador, contar_pendentes, ultimas_linhas
 from shared.versao import VERSAO
@@ -259,9 +258,9 @@ class Painel:
     def trocar_raiz(self, nova: str) -> Dict[str, Any]:
         """
         Muda a pasta raiz ("" volta ao padrão). Copia para a nova os configs que
-        seguem a raiz e o leitor_painel.json (sem sobrescrever o que já houver lá)
-        e move os exames pendentes de gerados/; o histórico (enviados/, logs/)
-        fica na pasta antiga. Exige as máquinas paradas.
+        seguem a raiz e o leitor_painel.json (sem sobrescrever o que já houver lá).
+        As pastas de trabalho das máquinas (Analisador<MAQUINA>) ficam sempre na
+        Área de Trabalho e não são tocadas. Exige as máquinas paradas.
         """
         negado = self._negado("Trocar a pasta raiz")
         if negado:
@@ -273,17 +272,15 @@ class Painel:
             return {"ok": False, "mensagem": f"Pare antes as máquinas em execução: {', '.join(abertas)}."}
 
         nova = os.path.abspath(nova) if nova and nova.strip() else ""
-        config_antiga, dados_antiga = self.pasta_config, pasta_dados()
+        config_antiga = self.pasta_config
         config_nova = nova or self.pasta_programa
-        dados_nova = nova or os.path.join(os.path.expanduser("~"), "Desktop")
         if nova == self.raiz() and _mesma_pasta(config_antiga, config_nova):
             # Primeiro uso escolhendo o padrão: grava a escolha para não perguntar de novo.
             if not raiz.existe(self.pasta_programa) and not raiz.gravar(nova, self.pasta_programa):
                 return {"ok": False, "mensagem": "Não foi possível gravar leitor_raiz.json ao lado do programa."}
-            return {"ok": True, "copiados": [], "movidos": 0, "mensagem": "A pasta raiz já é essa."}
+            return {"ok": True, "copiados": [], "mensagem": "A pasta raiz já é essa."}
         try:
             os.makedirs(config_nova, exist_ok=True)
-            os.makedirs(dados_nova, exist_ok=True)
         except OSError as e:
             logging.error(f"✗ Pasta raiz não trocada: {config_nova} indisponível ({e}).")
             return {"ok": False, "mensagem": f"Pasta indisponível: {e}"}
@@ -310,45 +307,15 @@ class Painel:
                     logging.error(f"✗ {nome} não copiado para {config_nova}: {e}")
                     return {"ok": False, "mensagem": f"Não foi possível copiar {nome}: {e}"}
 
-        movidos, presos = 0, 0
-        if not _mesma_pasta(dados_antiga, dados_nova):
-            for mid in registro["maquinas"]:
-                pasta = f"Analisador{maquinas.nome_maquina(mid)}"
-                origem = os.path.join(dados_antiga, pasta, "gerados")
-                destino = os.path.join(dados_nova, pasta, "gerados")
-                try:
-                    pendentes = os.listdir(origem)
-                except OSError:
-                    continue
-                if pendentes:
-                    os.makedirs(destino, exist_ok=True)
-                for nome in pendentes:
-                    if os.path.exists(os.path.join(destino, nome)):
-                        presos += 1
-                        logging.error(f"✗ {pasta}/gerados/{nome} não movido: já existe na pasta nova.")
-                        continue
-                    try:
-                        shutil.move(os.path.join(origem, nome), os.path.join(destino, nome))
-                        movidos += 1
-                    except OSError as e:
-                        presos += 1
-                        logging.error(f"✗ {pasta}/gerados/{nome} não movido: {e}")
-                if pendentes:
-                    logging.info(f"✓ {pasta}: exames pendentes de gerados/ levados para {destino}.")
-
         if not raiz.gravar(nova, self.pasta_programa):
             return {"ok": False, "mensagem": "Não foi possível gravar leitor_raiz.json ao lado do programa."}
         raiz.aplicar(nova)
         with self._lock:
             self.pasta_config = config_nova
         self._descobrir()
-        logging.info(f"✓ Pasta raiz: {nova or 'padrão (configs ao lado do programa, dados na Área de Trabalho)'}.")
-        mensagem = "Pasta raiz alterada."
-        if movidos:
-            mensagem += f" {movidos} exame(s) pendente(s) levados para a pasta nova."
-        if presos:
-            mensagem += f" {presos} exame(s) ficaram na pasta antiga (veja o log do painel)."
-        return {"ok": True, "copiados": copiados, "movidos": movidos, "presos": presos, "mensagem": mensagem}
+        logging.info(f"✓ Pasta raiz: {nova or 'padrão (configs ao lado do programa)'}. "
+                     "Os dados das máquinas ficam na Área de Trabalho.")
+        return {"ok": True, "copiados": copiados, "mensagem": "Pasta raiz alterada."}
 
     # ── ESTADO ──────────────────────────────────────────────
 

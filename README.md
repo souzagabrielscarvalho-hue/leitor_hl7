@@ -96,10 +96,11 @@ continuam existindo e funcionando como antes.
   do programa; iniciar com o Windows; abrir a pasta do programa; versão e atualização.
 - **Primeira abertura:** um assistente pede a senha de administrador e a pasta raiz (dá para criar uma pasta nova ali
   mesmo ou não usar pasta raiz). Só aparece enquanto não existir `leitor_raiz.json` ao lado do `leitor.exe`.
-- **Pasta raiz do programa:** uma pasta para configs, `leitor_painel.json`, pastas `Analisador<MAQUINA>` e log do
-  painel (`<raiz>\Painel`). Sem ela, configs ficam ao lado do `leitor.exe` e os dados na Área de Trabalho. Ao trocar,
-  configs e lista são copiados (o que já existir na pasta nova é usado como está) e os exames pendentes de
-  `gerados/` vão junto; o histórico fica na antiga. A escolha fica em `leitor_raiz.json`, ao lado do `leitor.exe`.
+- **Pasta raiz do programa:** uma pasta para os configs, o `leitor_painel.json` e o log do painel (`<raiz>\Painel`).
+  As pastas `Analisador<MAQUINA>` (gerados, enviados, logs) ficam **sempre na Área de Trabalho**, com ou sem pasta
+  raiz. Sem a raiz, os configs ficam ao lado do `leitor.exe`. Ao trocar, só os configs e a lista são copiados (o que
+  já existir na pasta nova é usado como está); os dados das máquinas não saem da Área de Trabalho. A escolha fica em
+  `leitor_raiz.json`, ao lado do `leitor.exe`.
 - **Iniciar com o Windows:** o painel abre minimizado ao entrar no Windows (`leitor.exe --ao-ligar`, em
   `HKCU\...\Run`) e inicia as máquinas com "Iniciar ao ligar" marcado no cabeçalho delas.
 - **Portas seriais:** lista as COM (inclusive virtuais: com0com, VSPE, Eltima) com descrição, fabricante, VID:PID,

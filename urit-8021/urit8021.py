@@ -793,6 +793,9 @@ CONFIG_DEFAULTS = {
     # casando com o attribute_code).
     "webhook_url": f"{URL_BASE}/integration/urit-8021?franchise_credential_id={{franchise_credential_id}}",
     "consult_url": f"{URL_BASE}/interfacing/tag?franchise_credential_id={{franchise_credential_id}}",
+    # De-para de códigos {código da máquina: código do Vida}, aplicado no envio e
+    # na consulta. Vazio de fábrica; edite por unidade conforme os códigos da máquina.
+    "depara_codigos": {},
 }
 
 

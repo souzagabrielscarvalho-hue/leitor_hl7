@@ -631,6 +631,9 @@ CONFIG_DEFAULTS = {
         'https://apoio.internal.vidaexame.com/api/integration/pkl-125'
         '?franchise_credential_id={franchise_credential_id}'
     ),
+    # De-para de códigos {código da máquina: código do Vida}, aplicado no envio
+    # (campo 'test'). Vazio de fábrica; edite por unidade conforme os códigos da máquina.
+    'depara_codigos': {},
 }
 
 
