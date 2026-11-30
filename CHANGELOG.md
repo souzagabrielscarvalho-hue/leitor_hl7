@@ -3,6 +3,28 @@
 Versão única para todos os leitores, definida em `shared/versao.py`. Ela aparece na abertura do
 `analisador_<maquina>.log` e no `GET /health`.
 
+## 7.4.0 - 2026-11-30
+
+- **URIT-5160 (hemograma 5-part-diff):** máquina nova. Leitor `urit-5160/urit5160.py`, HL7 v2.3.1
+  em MLLP (`<SB>...<EB><CR>`), seguindo o *Apêndice B – Protocolo de comunicação Externo* do manual.
+  O protocolo e os códigos de item são iguais aos do BH5100 (WBC, NEU#/NEU, LYM#/LYM, RBC, HGB,
+  HCT, MCV...; código de barras no OBR-3), então o parsing, o cálculo e o envio de imagens
+  reaproveitam o mesmo padrão do hemograma.
+  - **Conexão:** `.exe` em TCP (default, a tela Transmit do URIT fala por rede — a máquina é o
+    cliente e o leitor é o servidor na porta 5160) **ou** serial (`"modo": "serial"`), com o mesmo
+    enquadramento MLLP e a mesma regra de queda das demais (envia `gerados/`, mostra o popup e
+    encerra). Health check em `http://localhost:8087/health`.
+  - **Rota própria** `POST /api/integration/urit-5160` no lab-apoio (regra 6), que grava o
+    hemograma com a mesma regra do BH5100 (`ReadBloodCountMachineUrit5160` estende
+    `ReadBloodCountMachineBh5100` e só troca o canal de log). Tentativa de integração, canal de log
+    e reenvio próprios.
+  - **Imagens:** histogramas (RBC, PLT) e scattergrams (WBC, WBC90) em OBX ED (BMP base64), enviados
+    ao S3 pelo mesmo fluxo do BH5100. `exam_images_machine_token` vazio desliga o envio (o hemograma
+    continua indo normalmente). Tipo `urit5160` acrescentado em `config/exam_images.php`.
+  - Build: `Comandos/build_urit5160.ps1`, registro no `$mapa` de `_lib_build.ps1` e na lista do
+    `build_todas.ps1`. Download do `.exe`/JSON pela tela *Laboratório Interno > Máquinas*
+    (`laboratory_machines.php`).
+
 ## 7.3.1 - 2026-11-28
 
 - URIT-8021: `.exe` compatível com **Windows 7** (32 e 64 bits). O build passava a usar Python 3.13,

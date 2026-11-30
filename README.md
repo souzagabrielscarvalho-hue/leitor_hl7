@@ -10,6 +10,7 @@ Sistema de integração para leitura de dados de analisadores laboratoriais via 
 | **CA-150** (URIT) | `ca150/` | HL7 via TCP/IP (a máquina não tem serial), com consulta por etiqueta | TCP 5150 |
 | **Coagmaster** (Teco) | `Coagmaster/` | Log proprietário via serial | COM4 |
 | **MEK7300** (Nihon Kohden) | `mek7300/` | Texto proprietário via serial | COM4 |
+| **URIT-5160** (URIT) | `urit-5160/` | HL7 via TCP/IP (ou serial), hemograma com imagens | TCP 5160 |
 | **URIT-8021A** (URIT) | `urit-8021/` | HL7 via TCP/IP (ou serial), com consulta por etiqueta | TCP 8021 |
 | **VIDAS 1600** (bioMérieux) | `vidas1600/` | HL7 via serial | COM5 |
 
@@ -40,6 +41,9 @@ leitor_hl7/
 ├── mek7300/                   # Código fonte — Analisador MEK7300 (hemograma)
 │   ├── mek7300.py             # Código principal
 │   └── mek7300.spec           # Config de build PyInstaller
+├── urit-5160/                 # Código fonte — Analisador URIT-5160 (hemograma)
+│   ├── urit5160.py            # Código principal (TCP ou serial, HL7 com imagens)
+│   └── urit5160.spec          # Config de build PyInstaller
 ├── vidas1600/                 # Código fonte — Analisador VIDAS 1600 (imunoensaio)
 │   └── vidas1600.py           # Código principal
 ├── shared/                    # Módulos compartilhados entre analisadores
@@ -125,7 +129,7 @@ Não existe token global no `.env` do lab-apoio: o token é sempre o do grupo `t
 
 **Coagmaster, MEK7300, PKL e VIDAS 1600 não enviam imagens e funcionam sem token:** o lab-apoio só exige o token nas rotas `/api/integration/images/*`, e os `config_*.json` dessas máquinas não têm as chaves `exam_images_*`.
 
-Para um tipo novo (`vidas1600`, `mek7300`, ...), acrescente o tipo em `config/exam_images.php` → `machines` e crie o token do grupo com `--machine=vidas1600` (ou `mek7300`). Hoje só o BH5100 tem o código de envio de imagens. A máquina passa a ter as chaves de imagem no config ao declarar `exam_images_url` e `exam_images_machine_token` nos seus `config_defaults`.
+Para um tipo novo (`vidas1600`, `mek7300`, ...), acrescente o tipo em `config/exam_images.php` → `machines` e crie o token do grupo com `--machine=vidas1600` (ou `mek7300`). Hoje o BH5100 e o URIT-5160 têm o código de envio de imagens (os dois são hemogramas com histogramas/scattergrams). A máquina passa a ter as chaves de imagem no config ao declarar `exam_images_url` e `exam_images_machine_token` nos seus `config_defaults`.
 
 Se o token estiver vazio, o hemograma continua sendo enviado normalmente e as imagens são ignoradas. A conversão BMP → PNG usa Pillow (`pip install pillow`).
 
@@ -149,6 +153,47 @@ No `config_bh5100.json`, ao lado do `.exe`:
 Na BH5100 (Mindray), no menu de comunicação/LIS do equipamento: tipo de conexão Ethernet/TCP (LIS), protocolo HL7, IP do host = IP do PC, porta = 5100. Reserve o IP do PC por MAC no roteador (se o DHCP mudar o IP, a máquina perde a conexão).
 
 No modo TCP, uma conexão nova da máquina substitui a anterior. Se a máquina desconectar e não voltar em 5 minutos, vale a mesma regra da queda da COM: o programa envia `gerados/`, mostra o popup e encerra. Antes da primeira conexão não conta como queda. O ACK^R01 sai pela conexão ativa nos dois modos. Health check em `http://localhost:8080/health`.
+
+## URIT-5160 (hemograma por rede ou serial)
+
+Segue o *Apêndice B – Protocolo de comunicação Externo (Interface)* do manual do URIT-5160. O
+protocolo é HL7 v2.3.1 em MLLP (`<SB>...<EB><CR>`, os mesmos VT/FS/CR do BH5100) e o conteúdo é
+igual ao do BH5100: o analisador transmite o resultado automaticamente (`ORU^R01`) com os 28
+parâmetros em OBX NM (WBC, NEU#/NEU, LYM#/LYM, RBC, HGB, HCT, MCV...), o código de barras do tubo
+no **OBR-3**, e — quando ligados os "Trans Histo"/"Trans Scatter" da tela Transmit — 2 histogramas e
+2 scattergrams em OBX ED (BMP base64). Por isso o parsing, o cálculo e o envio de imagens usam o
+mesmo padrão do BH5100. Não há consulta por etiqueta (como o BH5100 e o MEK7300): o programa só
+recebe o resultado, responde `ACK^R01` (`MSA|AA`) e envia ao lab-apoio.
+
+- **Resultado:** vai para `gerados/` e é enviado a `POST /api/integration/urit-5160` (endpoint
+  próprio) com `{"FileName": <código de barras>, "ExamCode": "HEMO", <campos do hemograma>}`, a
+  mesma regra de gravação do BH5100 (casando cada campo com o `attribute_code` do laudo). Barcode só
+  de zeros ou com WBC/RBC/HGB/PLT todos zerados é tratado como QC e não é enviado.
+- **Imagens:** histogramas (RBC, PLT) e scattergrams (WBC, WBC90) são extraídos e enviados ao S3
+  pelo mesmo fluxo do BH5100 (`exam_images_machine_token` vazio desliga o envio; o hemograma vai
+  normalmente). Registre o tipo `urit5160` em `config/exam_images.php` e crie o token do grupo com
+  `--machine=urit5160`.
+
+O `config_urit5160.json` escolhe a conexão:
+
+```json
+{
+    "modo": "tcp",             // default "tcp" (a tela Transmit do URIT fala por rede); "serial" disponível
+    "com_port": "COM5",        // modo serial
+    "baud_rate": 9600,
+    "tcp_host": "0.0.0.0",     // modo tcp: o analisador conecta no IP deste PC
+    "tcp_port": 5160,          //   e nesta porta (liberar no Firewall do Windows)
+    "franchise_credential_id": "<franchise_id da unidade>",
+    "webhook_url": ".../api/integration/urit-5160?franchise_credential_id={franchise_credential_id}",
+    "exam_images_url": ".../api/integration/images",
+    "exam_images_machine_token": "<token do grupo urit5160 + unidade, ou vazio>"
+}
+```
+
+Na tela **Transmit** do URIT-5160, configure o IP do servidor (IP deste PC) e a porta (5160), e ligue
+a auto transmissão. No modo TCP uma conexão nova substitui a anterior; antes da primeira conexão não
+conta como queda; se o analisador desconectar e não voltar em 5 minutos, o programa envia `gerados/`,
+mostra o popup e encerra (mesma regra da serial). Health check em `http://localhost:8087/health`.
 
 ## Envio de HL7 de teste (`envio_com`)
 
@@ -253,7 +298,7 @@ No TCP valem as mesmas regras da CA-150: uma conexão nova substitui a anterior,
 
 ## Queda da conexão COM
 
-Vale para `bh5100`, `ca150` (serial e TCP), `coagmaster`, `mek7300`, `pkl`, `urit8021` (serial e TCP) e `vidas1600`. O envio de resultados e imagens roda em uma thread separada da leitura serial, então continua com a COM caída.
+Vale para `bh5100`, `ca150` (serial e TCP), `coagmaster`, `mek7300`, `pkl`, `urit5160` (serial e TCP), `urit8021` (serial e TCP) e `vidas1600`. O envio de resultados e imagens roda em uma thread separada da leitura serial, então continua com a COM caída.
 
 1. Enquanto a porta está caída, o programa tenta reconectar e segue enviando o que estiver em `gerados/`. Se a porta voltar em até 5 minutos, nada muda para o usuário.
 2. Depois de 5 minutos sem conexão, ele encerra assim que `gerados/` esvaziar.
@@ -273,7 +318,7 @@ powershell -ExecutionPolicy Bypass -File .\build_all.ps1
 O comando compila o código que está na branch atual do clone: confira a branch e o commit que ele mostra no início.
 
 - **Antes de compilar:** instala o que faltar de `requirements.txt` no `venv` e confere se cada analisador importa. Falha aqui interrompe o build.
-- **Executáveis:** `bh5100`, `ca150`, `coagmaster`, `mek7300`, `pkl`, `test_get_only`, `urit8021` e `vidas1600`, em `build/<analisador>/`. O `test_get_only.exe` vai para `build/pkl/`.
+- **Executáveis:** `bh5100`, `ca150`, `coagmaster`, `mek7300`, `pkl`, `test_get_only`, `urit5160`, `urit8021` e `vidas1600`, em `build/<analisador>/`. O `test_get_only.exe` vai para `build/pkl/`.
 - **`envio_com`:** compilado se existir `..\read\envio_com.spec`, copiado para `build/bh5100/`. Sem essa pasta aparece como `PULADO`, sem falhar o build. Não é versionado.
 - **Resultado:** o script mostra uma tabela `OK`/`ERRO`/`PULADO`, grava a saída de cada executável em `build_logs/<nome>.log` e, com qualquer `ERRO`, sai com código 1 sem commitar.
 - **Commit:** feito só com todos os executáveis OK, e cancelado se houver token preenchido em arquivo versionado. Use `-SkipGit` para só compilar.
@@ -300,6 +345,7 @@ O `build/bh5100/config_bh5100.json` tem o token da máquina e não é versionado
 | CA-150 | `http://localhost:8039/api/integration/ca-150?franchise_credential_id={franchise_credential_id}` |
 | Coagmaster | `http://localhost:8039/api/integration/coagmaster?franchise_credential_id={franchise_credential_id}` |
 | MEK7300 | `http://localhost:8039/api/integration/mek7300/v2?franchise_credential_id={franchise_credential_id}` |
+| URIT-5160 | `http://localhost:8039/api/integration/urit-5160?franchise_credential_id={franchise_credential_id}` |
 | URIT-8021A | `http://localhost:8039/api/integration/urit-8021?franchise_credential_id={franchise_credential_id}` |
 | VIDAS 1600 | `http://localhost:8039/api/integration/vidas1600?franchise_credential_id={franchise_credential_id}` |
 
@@ -332,6 +378,7 @@ Os analisadores criam as seguintes pastas na Área de Trabalho do usuário:
 - `Área de Trabalho/AnalisadorCA150/` — gerados, enviados, requisições não enviadas, log
 - `Área de Trabalho/AnalisadorCoagmaster/` — gerados, enviados, requisições não enviadas, log
 - `Área de Trabalho/AnalisadorMEK7300/` — gerados, enviados, requisições não enviadas, log
+- `Área de Trabalho/AnalisadorURIT5160/` — gerados, enviados, requisições não enviadas, log
 - `Área de Trabalho/AnalisadorURIT8021/` — gerados, enviados, requisições não enviadas, log
 - `Área de Trabalho/AnalisadorVIDAS1600/` — gerados, enviados, log
 

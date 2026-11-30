@@ -16,6 +16,9 @@ __pycache__/
 # Config real do BH5100: tem o token da máquina (modelo em config_bh5100.example.json)
 build/bh5100/config_bh5100.json
 
+# Config real do URIT-5160: tem o token da máquina (modelo em config_urit5160.example.json)
+build/urit5160/config_urit5160.json
+
 # Ferramenta de teste: o exe embute uma mensagem HL7 de referência
 build/bh5100/envio_com.exe
 build/bh5100/config_envio_com.json

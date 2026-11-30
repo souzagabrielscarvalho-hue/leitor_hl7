@@ -168,6 +168,7 @@ function Build-Maquina {
         "coagmaster" = "Coagmaster"
         "mek7300"    = "mek7300"
         "pkl"        = "pkl"
+        "urit5160"   = "urit-5160"
         "urit8021"   = "urit-8021"
         "vidas1600"  = "vidas1600"
     }

@@ -1,6 +1,6 @@
 # Guia para IA: leitor_hl7
 
-Leitores das máquinas de laboratório (BH5100, CA-150, Coagmaster, MEK7300, PKL, URIT-8021A, VIDAS 1600). Cada leitor vira um `.exe`
+Leitores das máquinas de laboratório (BH5100, CA-150, Coagmaster, MEK7300, PKL, URIT-5160, URIT-8021A, VIDAS 1600). Cada leitor vira um `.exe`
 (PyInstaller) que roda no Windows ao lado da máquina, lê os resultados (serial ou TCP) e envia ao lab-apoio.
 
 Responda, comente o código e escreva commits em português do Brasil.
