@@ -9,8 +9,8 @@
     "consult_url": "https://apoio.internal.vidaexame.com/api/interfacing/tag?franchise_credential_id={franchise_credential_id}",
     "depara_codigos": {
         "AUREBR": "ACURI",
-        "BILID": "BILIR",
-        "BILIT": "BILIR",
+        "BILID": "BILID",
+        "BILIT": "BILIT",
         "COL": "COT",
         "CRE": "CRE",
         "FER": "FE",

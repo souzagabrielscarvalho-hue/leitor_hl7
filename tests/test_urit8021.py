@@ -218,6 +218,17 @@ class TestMensagens(BaseURIT8021):
         self.assertEqual(urit8021.valor_com_virgula("Positivo"), "Positivo")
         self.assertEqual(urit8021.valor_com_virgula("1.2.3"), "1.2.3")
 
+    def test_valor_invalido_10000000_e_descartado(self) -> None:
+        # A família URIT usa 10000000 para itens calculados sem valor (ex.: A/G sem albumina).
+        com_invalido = ORU_PACIENTE.replace(
+            "OBX|1|NM|1|ALB|11.8|g/l|",
+            "OBX|1|NM|1|ALB|10000000|g/l|",
+        )
+
+        payload = urit8021.parse_resultado(com_invalido)
+
+        self.assertEqual([r["code"] for r in payload["results"]], ["APOA_1", "LDL_C", "GGT"])
+
     def test_null_da_dll_vira_vazio(self) -> None:
         self.assertEqual(urit8021.parse_resultado(ORU_SEM_ETIQUETA)["tag_id"], "")
 
@@ -275,6 +286,22 @@ class TestMensagens(BaseURIT8021):
 
         self.assertEqual(analisador.process_file(caminho, "exame.hl7"), [])
         self.assertIn("✗ exame.hl7: etiqueta (OBR.2) vazia na amostra 201208290001", self._log(analisador))
+
+    def test_controle_de_qualidade_so_recebe_ack_sem_gravar(self) -> None:
+        # MSH.16 != "0" indica resultado de QC: só ACK, sem gravar em gerados/.
+        qc = ORU_PACIENTE.replace(
+            "||ORU^R01|1|P|2.3.1||||0||ASCII|||",
+            "||ORU^R01|1|P|2.3.1||||1||ASCII|||",
+        )
+        analisador, porta = self.criar_serial()
+
+        analisador._on_serial_message(qc)
+
+        self.assertEqual(os.listdir(analisador.GERADOS_DIR), [])
+        ack = quadros(porta.escrito)
+        self.assertEqual(len(ack), 1)
+        self.assertIn("MSA|AA|", ack[0])
+        self.assertIn("Resultado de controle de qualidade (MSH.16=1)", self._log(analisador))
 
 
 class TestConsulta(BaseURIT8021):
@@ -357,6 +384,19 @@ class TestConsulta(BaseURIT8021):
         analisador._responder_consulta(QRY)
 
         self.assertIn("QAK|SR|AE|", quadros(porta.escrito)[0])
+
+    def test_depara_traduz_codigo_do_vida_para_o_da_maquina_no_dsr(self) -> None:
+        # Vida usa "ALB"; máquina espera "ALBUMIN". O DSR deve sair com "ALBUMIN".
+        analisador, porta = self.criar_serial(depara_codigos={"ALBUMIN": "ALB"})
+
+        analisador._responder_consulta(QRY)
+
+        _, dsr = quadros(porta.escrito)
+        # DSP dos itens: deve conter o código DA MÁQUINA, não o do Vida.
+        self.assertIn("DSP|18||1^ALBUMIN^^^^|||", dsr)
+        self.assertNotIn("1^ALB^^^^", dsr)
+        # O log registra o par traduzido.
+        self.assertIn("ALBUMIN (=ALB)", self._log(analisador))
 
 
 class TestLog(BaseURIT8021):
