@@ -11,12 +11,30 @@
     "consult_url_teste_local": "http://localhost:8039/api/interfacing/tag?franchise_credential_id={franchise_credential_id}",
     "depara_codigos": {
         "AUR": "ACURI",
+        "ALB": "ALBU",
         "TGP/ALT": "TGP",
+        "AMI": "AMILT",
         "TGO/AST": "TGO",
+        "BD": "BILID",
         "BT": "BILIT",
+        "CKNAC": "CPK",
+        "CKMB": "CKMB",
+        "CALC.ARS": "CA",
         "COL": "COT",
         "CREAT": "CRE",
+        "GLI": "GLI",
         "FAL": "FALC",
-        "TRI": "TRIGL"
+        "FOSF": "FOS",
+        "GGT": "GGT",
+        "HDL": "HDL",
+        "LDH": "LDH",
+        "LIPASE": "RES1",
+        "PTU": "PTU",
+        "MAG": "MAG",
+        "PCR": "PCR",
+        "PTT": "PTT",
+        "TRI": "TRIGL",
+        "UREIA": "URE",
+        "LACTATO": "ACLAT"
     }
 }
