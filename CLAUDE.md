@@ -13,6 +13,22 @@ Responda, comente o código e escreva commits em português do Brasil.
 - A tela **Laboratório Interno > Máquinas** (`/laboratory/machines`) baixa o `.exe` e o JSON direto da branch `main`
   deste repositório no GitHub, a cada clique (`back_vida_exame/config/laboratory_machines.php`). O que está na
   `main` é o que as unidades instalam.
+- O leitor universal (`universal/leitor.py`, `build/leitor/leitor.exe`) roda o painel em janela nativa Qt
+  (PySide6 Widgets, `shared/painel/janela.py` e `tema.py`; a lógica sem Qt fica em `nucleo.py`) e abre cada máquina
+  em processo próprio com `--maquina <id>`. Nada de tela web. Cores no padrão Vida Exame (roxo `#490052` e branco):
+  verde só para o que está correto e vermelho para erro ou parada (`classe_estado`); cor nova entra nas duas paletas
+  de `tema.py`, nunca fixa na janela. Máquina nova entra no registro `shared/maquinas.py`,
+  no `hiddenimports` do `universal/leitor.spec` e precisa expor `MACHINE_ID`, `MACHINE_NAME`, `HEALTH_PORT`,
+  `CONFIG_DEFAULTS` e `criar_analisador()` no módulo.
+- Versões novas chegam às unidades pelas releases do GitHub (`REPOSITORIO` em `shared/painel/atualizacao.py`):
+  tag `vX.Y.Z` com o anexo `leitor.exe` (o painel exige o SHA-256: o do campo `digest` que o GitHub publica). A tag sai do
+  `Comandos/release.sh` e o `.github/workflows/release.yml` compila e publica. Publicar é externo e só com pedido
+  do usuário.
+- Toda máquina aceita serial ou TCP (`"modo"`, `tcp_host`, `tcp_port` no config). O TCP genérico está em
+  `shared/conexao_tcp.py` (servidor que se comporta como porta serial para os laços da base); a CA-150, a URIT e a
+  BH5100 têm o TCP próprio delas. Máquina nova ganha as duas formas e uma porta TCP padrão diferente das outras.
+- Alterar configuração no painel exige a senha mestra (`shared/painel/acesso.py`). No código vai só o hash PBKDF2
+  (`HASH_SENHA_MESTRA`); a senha em texto nunca vai para arquivo, commit, teste ou log.
 - A base comum fica em `shared/base_analisador.py` e serve a todas as máquinas. Não mude o comportamento das outras
   máquinas para atender uma: prefira um gancho (método com padrão vazio) e sobrescreva na máquina.
 
@@ -20,8 +36,10 @@ Responda, comente o código e escreva commits em português do Brasil.
 
 ### 1. Todo passo vai para o log de execução
 
-- O log é o arquivo de texto `Desktop\Analisador<MAQUINA>\analisador_<maquina>.log`, gravado pelo `logging`. Os dias
-  anteriores (e o trecho de abertura) ficam em `logs\`.
+- O log é o arquivo de texto `Desktop\Analisador<MAQUINA>\analisador_<maquina>.log`, gravado pelo `logging`. As
+  pastas `Analisador<MAQUINA>` ficam sempre na Área de Trabalho (`config_loader.pasta_dados()`), mesmo com a pasta
+  raiz do leitor universal (ela só muda onde ficam os configs e o log do painel). Os dias anteriores (e o trecho de
+  abertura) ficam em `logs\`.
 - Cada etapa, **com sucesso ou com falha**, deixa uma linha: recebeu da máquina, consultou, respondeu à máquina, a
   máquina confirmou, enviou ao lab-apoio, o que foi gravado e o que ficou de fora. Use `✓` para sucesso e `✗` para
   falha, e cite a etiqueta.
@@ -41,7 +59,7 @@ Responda, comente o código e escreva commits em português do Brasil.
 - Em TCP, antes da primeira conexão da máquina não é queda, e uma conexão substituída por outra também não.
 - Popup que não deve encerrar (ex.: porta TCP ocupada) usa `_popup_sem_travar` e nunca abre dois ao mesmo tempo.
 - Toda máquina nova precisa ter teste de queda (veja `tests/test_interfaceamento.py::TestQuedaCOM` e
-  `tests/test_ca150.py::TestTCP` ou `tests/test_urit8021.py::TestTCP`).
+  `tests/test_ca150.py::TestTCP`, `tests/test_urit8021.py::TestTCP` ou `tests/test_tcp_generico.py`).
 
 ### 3. Nunca commitar chave real
 
@@ -64,7 +82,7 @@ Responda, comente o código e escreva commits em português do Brasil.
 ### 5. Sempre deixar o número da versão
 
 - A versão é uma só para todos os leitores, em `shared/versao.py` (`VERSAO`), no formato MAJOR.MINOR.PATCH. A atual
-  é **7.3.1**.
+  é **7.7.0**.
 - Toda mudança que gera `.exe` novo sobe a versão (MAJOR: muda a instalação, como config, rota ou protocolo;
   MINOR: função nova; PATCH: correção) e ganha uma entrada no `CHANGELOG.md`.
 - A versão aparece na abertura do log (`Analisador <MAQUINA> - Serviço de Integração - versão X.Y.Z`) e no
@@ -89,6 +107,32 @@ Responda, comente o código e escreva commits em português do Brasil.
   analisador -> pasta do spec) e inclua-a na lista `$maquinas` de `Comandos/build_todas.ps1`.
 - Assim a máquina nova é compilada tanto sozinha (`build.sh <maquina>`) quanto junto com todas as outras
   (`build.sh todas`). Toda máquina deve aparecer no build de todas; nunca deixe uma máquina de fora.
+- O leitor universal é o alvo `leitor` (`Comandos/build_leitor.ps1`, `universal/leitor.spec` -> `build/leitor/`).
+  Máquina nova também entra no `hiddenimports` do `universal/leitor.spec`.
+
+### 8. Pasta `Analisador<MAQUINA>` sempre na Área de Trabalho
+
+- Vale para o leitor universal e para todas as máquinas: `gerados/`, `enviados/`, `requisições não enviadas/`,
+  `logs/` e o `analisador_<maquina>.log` ficam em `<Área de Trabalho>\Analisador<MAQUINA>`, com ou sem pasta raiz.
+- O caminho sai só de `config_loader.pasta_dados()`, que pede ao Windows a Área de Trabalho de verdade (KnownFolder;
+  ela pode estar no OneDrive ou redirecionada) e usa `~\Desktop` quando não dá (ou nos testes, com HOME trocado).
+  Máquina nova usa o `_setup_dirs` da base e nunca monta esse caminho sozinha. Teste: `tests/test_regras.py`.
+
+### 9. `.exe` e JSON de apoio sempre juntos
+
+- O `.exe` de cada máquina lê o `config_<maquina>.json` da própria pasta (`config_loader._get_app_dir`).
+- Em `build/`, cada `.exe` fica na mesma pasta do seu `config_<maquina>.json` (ou `.example.json`), que é a pasta
+  que o back baixa (`back_vida_exame/config/laboratory_machines.php`). A Coagmaster é `build/Coagmaster` (C
+  maiúsculo; o `_lib_build.ps1` tem o mapa `$pastaBuild`). Nunca crie duas pastas que só mudam maiúscula e
+  minúscula: no Windows elas são a mesma e no WSL separam o `.exe` do JSON. Teste: `tests/test_regras.py`.
+
+### 10. Log com verde no que deu certo e vermelho no erro
+
+- Envio e etapas corretas levam `✓` e saem em verde na aba Log do painel; falhas levam `✗` (ou nível
+  ERROR/CRITICAL) e saem em vermelho; `⚠`/WARNING em âmbar. Quem pinta é o `RealceLog` (`janela.py`), com as
+  cores `console_ok`/`console_erro` de `tema.py`.
+- O `.log` em si é texto puro (o Bloco de Notas não mostra cor): por isso a marca `✓`/`✗` é obrigatória em toda
+  linha de sucesso ou falha. Teste: `tests/test_painel.py::TestCoresDoEstado`.
 
 ## Testes e build
 

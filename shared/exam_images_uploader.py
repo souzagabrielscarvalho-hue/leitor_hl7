@@ -307,7 +307,7 @@ class ExamImageUploader:
             return False
 
         if 200 <= resposta.status_code < 300:
-            logging.info(f"Imagem {codigo} enviada ao S3 ({resposta.status_code}).")
+            logging.info(f"✓ Imagem {codigo} enviada ao S3 ({resposta.status_code}).")
             return True
 
         logging.error(

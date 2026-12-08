@@ -19,12 +19,72 @@ import sys
 from typing import Any, Dict, Tuple
 
 # Só existem no config da máquina que as declara nos defaults: máquina sem
-# imagem não ganha chave de token, só o PKL tem pkl_machine_id e só a CA-150
-# e a URIT-8021A têm as chaves de TCP e da consulta por etiqueta.
+# imagem não ganha chave de token e só o PKL tem pkl_machine_id. As chaves de
+# conexão TCP (modo, tcp_host, tcp_port) valem para todas desde a 7.3.0.
 CHAVES_OPCIONAIS = (
     "pkl_machine_id", "exam_images_url", "exam_images_machine_token",
     "modo", "tcp_host", "tcp_port", "consult_url",
 )
+
+
+VARIAVEL_PASTA_CONFIG = "LEITOR_HL7_CONFIG_DIR"
+
+
+def pasta_dados() -> str:
+    """
+    Onde ficam as pastas de trabalho Analisador<MAQUINA> (gerados/, enviados/,
+    logs/): sempre na Área de Trabalho. A pasta raiz do painel só muda onde ficam
+    os config_<maquina>.json e o log do painel; os dados das máquinas não saem
+    da Área de Trabalho.
+    """
+    return _area_de_trabalho_do_windows() or os.path.join(os.path.expanduser("~"), "Desktop")
+
+
+# FOLDERID_Desktop e FOLDERID_Profile (KnownFolders do Windows).
+_FOLDERID_DESKTOP = "{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}"
+_FOLDERID_PROFILE = "{5E6C858F-0E22-4760-9AFE-EA3317B67173}"
+
+
+def _pasta_conhecida(folderid: str) -> str:
+    """Caminho de uma KnownFolder do Windows ("" se não der para saber)."""
+    try:
+        import ctypes
+        import uuid
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
+                        ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
+
+        u = uuid.UUID(folderid)
+        guid = GUID(u.time_low, u.time_mid, u.time_hi_version, (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+        caminho = ctypes.c_wchar_p()
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(caminho)) != 0:
+            return ""
+        try:
+            return caminho.value or ""
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(caminho)
+    except Exception:
+        return ""
+
+
+def _area_de_trabalho_do_windows() -> str:
+    """
+    A Área de Trabalho que o usuário vê, mesmo quando o Windows a leva para o OneDrive
+    ("OneDrive\\Área de Trabalho") ou para outra pasta por política: ~\\Desktop, nesses PCs, fica
+    escondida e a pasta Analisador<MAQUINA> não apareceria na tela. Só vale quando o "~" é o perfil
+    de verdade (nos testes, HOME/USERPROFILE apontam para uma pasta temporária e fica ~\\Desktop).
+    """
+    if not sys.platform.startswith("win"):
+        return ""
+    perfil = _pasta_conhecida(_FOLDERID_PROFILE)
+    desktop = _pasta_conhecida(_FOLDERID_DESKTOP)
+    if not perfil or not desktop:
+        return ""
+    mesmo_perfil = os.path.normcase(os.path.abspath(perfil)) == os.path.normcase(
+        os.path.abspath(os.path.expanduser("~")))
+    return desktop if mesmo_perfil else ""
 
 
 def _get_app_dir(analisador_nome: str) -> str:
@@ -33,7 +93,19 @@ def _get_app_dir(analisador_nome: str) -> str:
     Quando congelado (PyInstaller), usa sys.executable.
     Em desenvolvimento, usa __file__ do script chamador.
     """
+    # Leitor universal: o painel abre cada máquina com a pasta do config dela
+    # (escolhida em "Adicionar equipamento"). Sem a variável, nada muda.
+    pasta_painel = os.environ.get(VARIAVEL_PASTA_CONFIG)
+    if pasta_painel:
+        return pasta_painel
     if getattr(sys, 'frozen', False):
+        if not sys.platform.startswith('win'):
+            # Linux empacotado (AppImage é só leitura; /opt não é do usuário):
+            # configs em ~/.config/leitor-hl7. No Windows nada muda.
+            base = os.environ.get('XDG_CONFIG_HOME') or os.path.join(os.path.expanduser('~'), '.config')
+            pasta = os.path.join(base, 'leitor-hl7')
+            os.makedirs(pasta, exist_ok=True)
+            return pasta
         # Rodando como executável PyInstaller
         return os.path.dirname(sys.executable)
     else:
