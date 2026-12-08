@@ -3,7 +3,132 @@
 Versão única para todos os leitores, definida em `shared/versao.py`. Ela aparece na abertura do
 `analisador_<maquina>.log` e no `GET /health`.
 
-## 7.4.0 - 2026-11-30
+## 7.7.0 - 2026-12-08
+
+- Junta as duas linhas que existiam desde a 7.3.0: a do leitor universal com painel (7.4.0 a 7.6.0, branch
+  `Fix-Regras`) e a da `main` (7.3.1 e a 7.4.0 com a URIT-5160). Por isso há duas entradas 7.4.0 abaixo.
+- URIT-5160 no leitor universal: entra no registro `shared/maquinas.py` (Hemograma, HL7/MLLP TCP ou serial) e no
+  `pathex`/`hiddenimports` do `universal/leitor.spec` e do `universal/spec_comum.py`.
+- VIDAS 1600: a porta TCP padrão passa de 5160 para 1600, porque a 5160 é da URIT-5160, que pode rodar no mesmo PC.
+  O `build/vidas1600/config_vidas1600.json` ganha `modo`, `tcp_host` e `tcp_port`.
+- PKL 125 reescrita conforme o manual da PPC 125 (ASTM E1381/E1394), agora nos dois sentidos:
+  - enlace com ENQ/ACK/NAK/EOT, checksum conferido em cada frame (NAK e reenvio quando não confere), frames
+    intermediários (ETB) acima de 240 caracteres e prioridade da máquina quando as duas pontas pedem a linha;
+  - pergunta da máquina (`Q`): o programa consulta o lab-apoio e responde com o pedido (`H`, `P`, um `O` por teste e
+    `L`), conferindo o ACK de cada frame (até 6 reenvios); etiqueta sem pedido recebe só ENQ e EOT;
+  - resultados gravados por etiqueta em `gerados/`, com vírgula decimal; no envio, o exame de cada teste vem da
+    consulta ao lab-apoio, e o teste que não está no pedido da etiqueta fica de fora (✗ no log);
+  - `depara_codigos` vale no resultado e no pedido;
+  - chave nova `consult_url` (padrão: a própria rota `/api/integration/pkl-125`); config sem ela usa o `webhook_url`,
+    então os configs instalados continuam valendo;
+  - saem a thread de consulta periódica, o TXT de depuração e o estado global do módulo.
+- Painel com as cores da Vida Exame: roxo (`#490052`) e branco, barra de título roxa e ícone novo: o robô de uma roda
+  ("Mono wheel robot", de Delapouite, game-icons.net, licença CC BY 3.0) em branco sobre o fundo roxo. Verde só para
+  o que está correto (máquina rodando e conectada, último envio aceito, sem erros) e vermelho para erro ou parada
+  (máquina parada, sem resposta, sem conexão com o analisador ou com erro no envio). O âmbar fica para "Iniciando" e
+  para exames aguardando envio. Máquina rodando sem o analisador conectado aparece como "Sem conexão" (antes, "Em
+  execução" em amarelo), e a conexão no status, como OFFLINE.
+- Painel: um ícone só. O ícone pequeno da barra de título do Windows sai (a barra de tarefas e o Alt+Tab continuam
+  com ele) e fica o logo, maior (42 px), na barra roxa do painel.
+- A pasta `Analisador<MAQUINA>` vai para a Área de Trabalho que o Windows informa (KnownFolder), também quando ela
+  está no OneDrive ou redirecionada; antes era sempre `~\Desktop`, que nesses PCs fica escondida. O log do painel
+  (`LeitorHL7`) segue a mesma regra.
+- Build: o `coagmaster.exe` vai para `build/Coagmaster`, junto do `config_coagmaster.json` e na pasta que o back
+  baixa. Ele ia para `build/coagmaster` (outra pasta no WSL), e as unidades seguiam baixando o exe de 18/11.
+- Log: o envio de imagem ao S3 e o arquivo criado em `gerados/` pelo MEK7300 passam a ter o `✓` (saem em verde no
+  painel, como os outros registros de sucesso).
+
+## 7.6.0 - 2026-11-30
+
+- Pasta raiz: as pastas de trabalho das máquinas (`Analisador<MAQUINA>` com `gerados/`, `enviados/`, `logs/` e o
+  `analisador_<maquina>.log`) ficam **sempre na Área de Trabalho**, independentemente da pasta raiz. A pasta raiz
+  agora só muda onde ficam os `config_<maquina>.json`, o `leitor_painel.json` e o log do painel (`<raiz>\Painel`).
+  Trocar a raiz copia só os configs; não move mais os exames pendentes de `gerados/`. O painel não oferece mais a
+  opção de pôr os dados das máquinas na raiz (textos do assistente, de Configurações > Pasta raiz e das notas
+  ajustados). Removida a variável `LEITOR_HL7_DADOS_DIR`; `config_loader.pasta_dados()` retorna sempre a Área de
+  Trabalho.
+
+## 7.5.0 - 2026-11-27
+
+- Painel: o de-para de códigos de exame agora é editado na interface, sem abrir o JSON na mão. Aparece na seção
+  "Códigos de exame" do config, só nas máquinas que o aplicam (CA-150, URIT-8021A e PKL). O botão "Editar códigos…"
+  abre uma tabela de dois campos por linha (código na máquina → código no Vida), com adicionar e remover; o resumo
+  mostra quantos códigos estão convertidos. Ao salvar, espaços são retirados e o painel recusa par pela metade,
+  código da máquina repetido ou valor que não seja uma lista de pares (`shared/painel/config.py`, `janela.py`).
+- Para o editor aparecer, a URIT-8021A e o PKL passam a declarar `depara_codigos` (vazio) nos `CONFIG_DEFAULTS`,
+  como a CA-150 já fazia. O comportamento dos leitores não muda: o de-para continua lido pela base e aplicado no
+  envio e na consulta; configs sem a chave seguem com de-para vazio.
+
+## 7.4.0 - 2026-11-27 (linha do leitor universal)
+
+- Leitor universal `leitor.exe` (`universal/leitor.py`): um .exe para todas as máquinas, com painel em janela
+  nativa (Qt Widgets, PySide6). O painel lista as máquinas adicionadas neste computador, edita o
+  `config_<maquina>.json` em formulário, inicia, para e reinicia cada uma e mostra o estado (pelo `GET /health`), os
+  exames em `gerados/` e o log ao vivo. Abrir o .exe de novo traz a janela aberta para a frente. Ícone próprio
+  (`universal/icone/leitor.svg`). Dependência nova: `PySide6-Essentials`.
+- Painel: "Adicionar equipamento" escolhe o modelo, a pasta do arquivo de configuração e os parâmetros. Se a pasta já
+  tem o `config_<maquina>.json`, ele é usado como está, sem ser sobrescrito. A lista e a pasta de cada máquina ficam
+  em `leitor_painel.json`; configs que já existem ao lado do .exe entram na lista sozinhos. "Remover da lista" mantém o
+  arquivo. A máquina aberta pelo painel lê o config da pasta dela (variável `LEITOR_HL7_CONFIG_DIR`, que só o painel
+  define; sem ela, os .exe de cada máquina continuam lendo ao lado do .exe).
+- Painel: clicar na versão (canto inferior direito) abre o menu com "Sobre esta versão" (trecho do CHANGELOG) e
+  "Verificar atualização". A versão nova vem da última release do GitHub (`souzagabrielscarvalho-hue/leitor_hl7`,
+  anexo `leitor.exe`); o download é conferido pelo SHA-256 publicado (sem SHA-256, não instala), o executável atual
+  fica como `leitor.exe.anterior` e o painel reabre na versão nova. As máquinas abertas seguem na versão anterior até
+  serem reiniciadas.
+- Painel: portas virtuais (com0com, VSPE, Eltima...) aparecem na lista. Além do pyserial, o painel lê o registro
+  `HARDWARE\DEVICEMAP\SERIALCOMM` e os nomes `COMn` do Windows (`QueryDosDevice`).
+- Cada máquina continua em processo próprio (`leitor.exe --maquina <id>`), com o mesmo comportamento do .exe dela:
+  log em `Desktop\Analisador<MAQUINA>`, watchdog e popup de queda. Fechar o painel não para as máquinas. O painel tem
+  log próprio em `Desktop\LeitorHL7\leitor_painel.log`.
+- Painel: valida o config antes de salvar (UUID da unidade, nada de `XXXX...`; o `webhook_url` só pode trocar o host,
+  nunca a rota da máquina) e não deixa iniciar máquina sem config válido.
+- Painel: tela "Portas seriais" com o que o Windows informa de cada porta (descrição, fabricante, VID:PID, número de
+  série, posição USB), as máquinas configuradas em cada uma e, sob demanda, se outro programa está usando a porta.
+  O painel lembra o adaptador USB de cada máquina (`leitor_painel.json`) e, se o Windows trocar o número da COM,
+  sugere a COM nova.
+- Os .exe de cada máquina continuam sendo gerados e funcionando como antes. Cada módulo de máquina agora expõe
+  `MACHINE_ID`, `MACHINE_NAME`, `HEALTH_PORT`, `CONFIG_DEFAULTS` e `criar_analisador()`.
+- `GET /health` (todas as máquinas): novo campo `pid`, e `port_open` passa a ser atualizado pelo watchdog também nas
+  máquinas sem `SerialListener` (antes ficava sempre `false` na BH5100, CA-150, Coagmaster, URIT-8021A e VIDAS).
+  Em TCP, `port_open` é a máquina conectada agora.
+- Serial ou TCP em todas as máquinas: Coagmaster, MEK7300, PKL e VIDAS 1600 ganham `"modo": "tcp"` (a máquina
+  conecta neste PC em `tcp_host:tcp_port`), como a CA-150, a URIT-8021A e a BH5100 (7.2.0, TCP próprio) já tinham. O protocolo não muda: a
+  conexão TCP (`shared/conexao_tcp.py`) se comporta como uma porta serial para os mesmos laços de leitura, inclusive
+  o ASTM bidirecional do PKL. Configs existentes ganham `modo: "serial"`, `tcp_host` e `tcp_port` sozinhos ao abrir
+  e continuam na serial. Portas TCP padrão: Coagmaster 5200, MEK7300 7300, PKL 5125, VIDAS 1600 5160.
+  Queda em TCP segue a regra da serial (envia `gerados/`, popup, encerra); antes da primeira conexão e conexão
+  substituída não são queda; porta TCP ocupada avisa com `_popup_sem_travar` e tenta de novo.
+- Painel: configuração só com administrador. Salvar, adicionar, remover equipamento e trocar a porta sugerida pedem a
+  senha mestra (o núcleo recusa também, não só a tela). A senha fica no código só como hash PBKDF2-SHA256
+  (`shared/painel/acesso.py`, definida com `python3 -m shared.painel.acesso`); sem hash no build, a edição fica
+  bloqueada. A sessão termina após 15 min sem alterações ou ao fechar o painel; 5 senhas erradas bloqueiam por 60 s.
+  Ver, iniciar e parar continuam livres.
+- Painel: botão "Configurações" na barra de título, com Tema (seguir o sistema, claro, escuro; fica em
+  `leitor_painel.json`), entrar/sair como administrador, abrir a pasta do programa e versão/atualização. O indicador
+  "Somente leitura"/"Administrador" mostra o acesso atual. Campos bloqueados aparecem apagados.
+- Painel: Configurações > "Pasta raiz do programa". Uma pasta para tudo o que o leitor grava: configs,
+  `leitor_painel.json`, as pastas `Analisador<MAQUINA>` (antes sempre na Área de Trabalho) e o log do painel
+  (`<raiz>\Painel`). Ao trocar, os configs e a lista são copiados (sem sobrescrever o que já houver na pasta nova) e
+  os exames pendentes de `gerados/` vão junto; o histórico fica na pasta antiga. Exige administrador e as máquinas
+  paradas. A escolha fica em `leitor_raiz.json`, ao lado do `leitor.exe`; sem ele, nada muda. A base lê a pasta de
+  dados de `LEITOR_HL7_DADOS_DIR` (`config_loader.pasta_dados()`).
+- Painel: primeira abertura neste computador (sem `leitor_raiz.json`) abre um assistente antes da janela: 1) senha
+  de administrador; 2) pasta raiz do programa (sugestão `C:\LeitorHL7`), com "Procurar…", "Criar nova pasta…" ou
+  "Não usar pasta raiz". Fechar o assistente fecha o painel, que pergunta de novo na próxima vez. Ao ligar com o
+  Windows nunca pergunta; build sem senha mestra pula o assistente.
+- Painel: Configurações > "Iniciar com o Windows" registra o `leitor.exe --ao-ligar` em
+  `HKCU\...\CurrentVersion\Run`. Ao entrar no Windows, o painel abre minimizado e inicia as máquinas marcadas com
+  "Iniciar ao ligar" (caixa no cabeçalho de cada máquina; marcada por padrão) que estejam paradas e com config
+  pronto. Exige administrador.
+- Build (`Comandos/`): alvo `leitor` (`build.sh leitor`, e primeiro no `build.sh todas`) e cache do PyInstaller
+  por exe em `build_cache\<nome>` (sem `--clean`, reaproveitado no build seguinte; `LEITOR_BUILD_LIMPO=1` compila do
+  zero). Mostra o tempo de cada exe.
+- Releases: `Comandos/release.sh` confere VERSAO, CHANGELOG e o commit já enviado e cria a tag `vX.Y.Z` no
+  repositório pessoal; o workflow `.github/workflows/release.yml` roda os testes, compila o `leitor.exe` no Windows,
+  confere que ele abre e publica a release só com o `leitor.exe` (SHA-256 no `digest` do anexo e no texto), de onde o painel das unidades
+  atualiza. `.github/` não vai para a empresa.
+## 7.4.0 - 2026-11-30 (linha da `main`: URIT-5160)
 
 - **URIT-5160 (hemograma 5-part-diff):** máquina nova. Leitor `urit-5160/urit5160.py`, HL7 v2.3.1
   em MLLP (`<SB>...<EB><CR>`), seguindo o *Apêndice B – Protocolo de comunicação Externo* do manual.

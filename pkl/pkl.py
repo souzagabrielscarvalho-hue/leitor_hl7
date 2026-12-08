@@ -1,448 +1,248 @@
 ﻿"""
-Analisador PKL 125 — Bridge ASTM E1394-97 bidirecional.
+Analisador PKL 125 (PPC 125): ASTM E1381/E1394, bidirecional.
 
-Herda de BaseAnalisador com SerialListener.
-Implementa protocolo ASTM completo com handshake ENQ/ACK,
-gerenciamento de sessão e modo bidirecional (polling de ordens).
+Protocolo (manual "PPC 125 LIS"):
+- Toda transmissão começa com ENQ e termina com EOT. Quem recebe responde ACK ao
+  ENQ e a cada frame; com checksum errado responde NAK e o frame é reenviado.
+- Frame: STX FN texto CR ETX CH CL CR LF. O FN vai de 1 a 7 e volta a 0, e o
+  checksum é a soma (mod 256) de FN até ETX, em dois dígitos hexadecimais. Um
+  registro maior que um frame segue em frames terminados por ETB.
+- Da máquina para o computador vêm resultados (H, P, O, R..., L) e perguntas
+  (H, Q..., L). Cada pergunta é a etiqueta de uma amostra que a máquina leu sem
+  ter o pedido de exames.
+- Do computador para a máquina vai o pedido de exames de cada etiqueta
+  perguntada (H, P, um O por teste, L), numa transmissão própria, depois do EOT
+  da pergunta. Etiqueta sem pedido recebe ENQ e EOT, sem frames.
+
+Resultados: ao fim de cada mensagem (registro L), um arquivo por etiqueta vai
+para gerados/ (JSON com os testes da máquina e os registros ASTM recebidos). No
+envio, a consulta pkl-125 do lab-apoio diz o exame (exam_code) de cada teste, e
+cada resultado vai ao lab-apoio com o seu exame.
 """
 
-import os
-import sys
-import json
-import time
-import logging
 import datetime
+import json
+import logging
+import os
+import queue
+import re
+import sys
 import threading
-from threading import Lock, Thread
+import time
+import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
-import serial
 import requests
 
 # Adiciona raiz do projeto ao path para importar shared
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from shared.base_analisador import BaseAnalisador
+from shared import base_analisador  # noqa: E402
+from shared.base_analisador import BaseAnalisador  # noqa: E402
 
 # ═══════════════════════════════════════════════════════════
-# CONSTANTES ASTM E1394-97
+# CONSTANTES ASTM E1381
 # ═══════════════════════════════════════════════════════════
 
-STX = chr(0x02)
-ETX = chr(0x03)
-ENQ = chr(0x05)
-ACK = chr(0x06)
-NAK = chr(0x15)
-EOT = chr(0x04)
-CR  = chr(0x0D)
-LF  = chr(0x0A)
+STX = "\x02"
+ETX = "\x03"
+EOT = "\x04"
+ENQ = "\x05"
+ACK = "\x06"
+NAK = "\x15"
+ETB = "\x17"
+CR = "\r"
+LF = "\n"
 
-# ═══════════════════════════════════════════════════════════
-# CONFIGURAÇÕES BIDIRECIONAIS
-# ═══════════════════════════════════════════════════════════
+NOMES_CONTROLE = {ENQ: "ENQ", ACK: "ACK", NAK: "NAK", EOT: "EOT"}
+INICIOS = (STX, ENQ, EOT, ACK, NAK)
 
-ENABLE_BIDIRECTIONAL = True
-POLL_ORDERS_INTERVAL = 30  # segundos
-ORDERS_API_URL = (
-    "https://apoio.internal.vidaexame.com/api/integration/pkl-125"
-    "?franchise_credential_id={franchise_credential_id}"
-    "\u0026tag_id={tag_id}"    "&pkl_machine_id={pkl_machine_id}")
+TEXTO_MAX_FRAME = 240        # E1381: até 240 caracteres de texto por frame
+TIMEOUT_RESPOSTA = 15.0      # E1381: espera do ACK ao ENQ e a cada frame
+TIMEOUT_RECEPCAO = 30.0      # E1381: sem frame por 30 s, a transmissão da máquina foi abandonada
+MAX_REENVIOS_FRAME = 6       # E1381: NAK seguidos no mesmo frame antes de desistir
+TENTATIVAS_ENQ = 3           # ENQ sem resposta antes de desistir do pedido
+PAUSA_MAQUINA_OCUPADA = 10.0  # E1381: NAK ao ENQ (receptor ocupado)
+PAUSA_ANTES_DO_ENQ = 0.3     # folga para a máquina passar a receber depois do EOT dela
+TIMEOUT_CONSULTA = 10
+LIMITE_BUFFER = 64 * 1024    # lixo sem STX/ETX não cresce para sempre
 
-
-# ═══════════════════════════════════════════════════════════
-# ESTADO DA SESSÃO ASTM
-# ═══════════════════════════════════════════════════════════
-
-_session_lock = Lock()
-_pending_batches: Dict[str, dict] = {}
-_current_tag_id: Optional[str] = None
-_session_patient: Optional[dict] = None
-_pending_queries: List[str] = []
+NUMERO_COM_PONTO = re.compile(r"^([<>]=?)?\s*-?\d+\.\d+$")
 
 
 # ═══════════════════════════════════════════════════════════
-# PARSER ASTM
+# FRAMES E REGISTROS (funções puras, testadas em tests/test_pkl.py)
 # ═══════════════════════════════════════════════════════════
 
-def calculate_checksum(data: str) -> str:
-    total = sum(ord(c) for c in data) % 256
-    return f"{total:02X}"
+def checksum(dados: str) -> str:
+    """Soma dos caracteres (de FN até ETX/ETB) mod 256, em dois dígitos hex."""
+    return f"{sum(ord(c) for c in dados) % 256:02X}"
 
 
-def parse_astm_frame(frame: str) -> Optional[dict]:
-    try:
-        if not frame or len(frame) < 6:
-            return None
-        stx_idx = frame.find(STX)
-        if stx_idx == -1:
-            return None
-        etx_idx = frame.find(ETX, stx_idx + 1)
-        if etx_idx == -1 or etx_idx <= stx_idx + 2:
-            return None
+def montar_frames(numero: int, registro: str) -> Tuple[List[bytes], int]:
+    """
+    Frames de um registro (sem o CR final). Devolve (frames, próximo FN).
 
-        frame_number = ord(frame[stx_idx + 1]) - 48
-        content = frame[stx_idx + 2:etx_idx]
-        record_type = content[0] if content else ""
+    O texto vai em ASCII; registro maior que TEXTO_MAX_FRAME é dividido em
+    frames ETB e o último termina em ETX.
+    """
+    texto = (registro + CR).encode("ascii", errors="replace")
+    partes = [texto[i:i + TEXTO_MAX_FRAME] for i in range(0, len(texto), TEXTO_MAX_FRAME)]
+    frames = []
+    for indice, parte in enumerate(partes):
+        fim = ETX if indice == len(partes) - 1 else ETB
+        corpo = str(numero).encode("ascii") + parte + fim.encode("ascii")
+        soma = f"{sum(corpo) % 256:02X}".encode("ascii")
+        frames.append(STX.encode("ascii") + corpo + soma + b"\r\n")
+        numero = (numero + 1) % 8
+    return frames, numero
 
-        checksum_received = ""
-        if etx_idx + 2 < len(frame):
-            checksum_received = frame[etx_idx + 1:etx_idx + 3]
 
-        data_for_checksum = frame[stx_idx + 1:etx_idx + 1]
-        checksum_calculated = calculate_checksum(data_for_checksum)
-        checksum_valid = checksum_received.upper() == checksum_calculated.upper()
-
-        fields = content.split('|')
-        return {
-            "type": record_type,
-            "content": content,
-            "fields": fields,
-            "seq": frame_number,
-            "checksum_received": checksum_received,
-            "checksum_calculated": checksum_calculated,
-            "checksum_valid": checksum_valid,
-        }
-    except Exception as e:
-        logging.error(f"Erro ao parse frame ASTM: {e}")
+def ler_frame(frame: str) -> Optional[Dict[str, Any]]:
+    """
+    Frame recebido (de STX até o checksum) -> número, texto, se é o último
+    (ETX) e os checksums. "calculado" fica None quando o frame tem caractere que
+    não veio em ASCII (o byte original se perdeu e não dá para conferir).
+    """
+    if len(frame) < 5 or frame[0] != STX:
         return None
+    fim = next((i for i in range(1, len(frame)) if frame[i] in (ETX, ETB)), -1)
+    if fim < 2:
+        return None
+    corpo = frame[1:fim + 1]
+    return {
+        "fn": frame[1],
+        "texto": frame[2:fim],
+        "final": frame[fim] == ETX,
+        "checksum": frame[fim + 1:fim + 3].upper(),
+        "calculado": checksum(corpo) if all(ord(c) < 256 for c in corpo) else None,
+    }
 
 
-def parse_astm_record(fields: List[str], record_type: str) -> dict:
-    record = {"type": record_type, "raw_fields": fields}
+def campo(campos: List[str], indice: int) -> str:
+    return campos[indice].strip() if indice < len(campos) else ""
+
+
+def componente(valor: str, indice: int) -> str:
+    partes = valor.split("^")
+    return partes[indice].strip() if indice < len(partes) else ""
+
+
+def etiqueta_do_especime(especime: str) -> str:
+    """
+    O.3 e Q.3: <Sample ID>^<Sample No>^<disco>^<posição>^<diluente>. Só o
+    Sample ID (código de barras) identifica a amostra no sistema; no modo S.No
+    da máquina ele vem vazio.
+    """
+    return componente(especime, 0)
+
+
+def teste_do_resultado(id_teste: str) -> Tuple[str, str]:
+    """
+    R.3 -> (exame, teste). A PPC 125 manda "^^^GGT" (só o teste; o exame vem da
+    consulta no envio). O formato antigo "^^^EXAME^TESTE" continua aceito.
+    """
+    partes = id_teste.split("^")
+    if len(partes) >= 5 and partes[4].strip():
+        return partes[3].strip(), partes[4].strip()
+    codigo = partes[3].strip() if len(partes) >= 4 else ""
+    if not codigo:
+        codigo = next((p.strip() for p in reversed(partes) if p.strip()), "")
+    return "", codigo
+
+
+def valor_com_virgula(valor: str) -> str:
+    """"4.96" -> "4,96": no Vida só a vírgula é decimal. Texto que não é número fica como está."""
+    if NUMERO_COM_PONTO.match(valor):
+        return valor.replace(".", ",")
+    return valor
+
+
+def texto_ascii(texto: Any, limite: int = 0) -> str:
+    """Sem acento, sem delimitador ASTM (| \\ ^ &) e sem quebra de linha."""
+    sem_acento = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode("ascii")
+    limpo = " ".join(re.sub(r"[|\\^&\r\n\x00-\x1f]", " ", sem_acento).split())
+    return limpo[:limite] if limite else limpo
+
+
+def sexo_astm(sexo: Any) -> str:
+    inicial = str(sexo or "").strip().upper()[:1]
+    return inicial if inicial in ("M", "F") else "U"
+
+
+def idade_astm(idade: Any) -> str:
+    """P.15: <idade>^Y (1 a 200 anos); vazio quando não há idade."""
     try:
-        if record_type == "H":
-            record["sender_id"] = fields[4] if len(fields) > 4 else ""
-            record["receiver_id"] = fields[9] if len(fields) > 9 else ""
-            record["timestamp"] = fields[13] if len(fields) > 13 else ""
-            record["version"] = fields[12] if len(fields) > 12 else ""
-        elif record_type == "P":
-            record["patient_id"] = fields[2] if len(fields) > 2 else ""
-            name_parts = (fields[5] if len(fields) > 5 else "").split('^')
-            record["last_name"] = name_parts[0] if len(name_parts) > 0 else ""
-            record["first_name"] = name_parts[1] if len(name_parts) > 1 else ""
-            record["birth_date"] = fields[7] if len(fields) > 7 else ""
-            record["gender"] = fields[8] if len(fields) > 8 else ""
-        elif record_type == "O":
-            specimen_raw = fields[2] if len(fields) > 2 else ""
-            record["specimen_id"] = specimen_raw.split('^')[0] if specimen_raw else ""
-            record["universal_test_id"] = fields[4] if len(fields) > 4 else ""
-            record["priority"] = fields[5] if len(fields) > 5 else ""
-            record["action_code"] = fields[11] if len(fields) > 11 else ""
-            record["sample_type"] = fields[15] if len(fields) > 15 else ""
-        elif record_type == "Q":
-            specimen_raw = fields[2] if len(fields) > 2 else ""
-            record["specimen_id"] = specimen_raw.lstrip('^') if specimen_raw else ""
-            record["query_type"] = fields[4] if len(fields) > 4 else ""
-            record["action_code"] = fields[12] if len(fields) > 12 else ""
-        elif record_type == "R":
-            record["universal_test_id"] = fields[3] if len(fields) > 3 else ""
-            record["test_name"] = fields[4] if len(fields) > 4 else ""
-            record["value"] = fields[5] if len(fields) > 5 else ""
-            record["units"] = fields[6] if len(fields) > 6 else ""
-            record["reference_range"] = fields[7] if len(fields) > 7 else ""
-            record["abnormal_flag"] = fields[8] if len(fields) > 8 else ""
-            record["status"] = fields[9] if len(fields) > 9 else ""
-            record["instrument_id"] = fields[12] if len(fields) > 12 else ""
-        elif record_type == "L":
-            record["termination_code"] = fields[2] if len(fields) > 2 else "N"
-    except Exception as e:
-        logging.error(f"Erro ao parse registro ASTM tipo '{record_type}': {e}")
-    return record
+        anos = int(idade)
+    except (TypeError, ValueError):
+        return ""
+    return f"{anos}^Y" if 1 <= anos <= 200 else ""
 
 
-def parse_universal_test_id(universal_test_id: str, test_name: str = "") -> Tuple[str, str]:
-    exam_code = "HEMO"
-    test = ""
-    if universal_test_id:
-        cleaned = universal_test_id.lstrip('^')
-        parts = [p for p in cleaned.split('^') if p]
-        if len(parts) >= 2:
-            exam_code, test = parts[0], parts[1]
-        elif len(parts) == 1:
-            test = parts[0]
-    elif test_name:
-        test = test_name
-    return exam_code, test
+def descritor_amostra(materiais: Any) -> str:
+    """
+    O.16 a partir dos materiais do exame: 1 soro/plasma/sangue, 2 urina, 3 LCR,
+    5 outros. Sem material cadastrado vai 1 (a PPC 125 é de bioquímica).
+    """
+    if isinstance(materiais, dict):
+        materiais = list(materiais.values())
+    if not isinstance(materiais, (list, tuple)):
+        materiais = [materiais] if materiais else []
+    texto = texto_ascii(" ".join(str(m) for m in materiais if m)).upper()
+    if not texto:
+        return "1"
+    if "URINA" in texto:
+        return "2"
+    if "LIQUOR" in texto or "LCR" in texto or "CEFALO" in texto:
+        return "3"
+    if any(nome in texto for nome in ("SORO", "PLASMA", "SANGUE")):
+        return "1"
+    return "5"
 
 
-# ═══════════════════════════════════════════════════════════
-# GERENCIAMENTO DE SESSÃO ASTM
-# ═══════════════════════════════════════════════════════════
-
-def process_astm_record(record: dict, gerados_dir: str, serial_port: Any = None, franchise_id: str = "") -> None:
-    global _current_tag_id, _session_patient
-
-    record_type = record.get("type", "")
-    try:
-        if record_type == "H":
-            logging.info(
-                f"[ASTM] Header recebido | Sender: {record.get('sender_id', '?')} | "
-                f"Receiver: {record.get('receiver_id', '?')}"
-            )
-        elif record_type == "P":
-            _session_patient = {
-                "patient_id": record.get("patient_id", ""),
-                "first_name": record.get("first_name", ""),
-                "last_name": record.get("last_name", ""),
-                "birth_date": record.get("birth_date", ""),
-                "gender": record.get("gender", ""),
-            }
-            logging.info(
-                f"[ASTM] Patient recebido | ID: {_session_patient['patient_id']} | "
-                f"Nome: {_session_patient['first_name']} {_session_patient['last_name']}"
-            )
-        elif record_type == "O":
-            tag_id = record.get("specimen_id", "")
-            if not tag_id:
-                logging.warning("[ASTM] Order sem specimen_id — ignorando")
-                return
-            _current_tag_id = tag_id
-            with _session_lock:
-                if tag_id not in _pending_batches:
-                    _pending_batches[tag_id] = {
-                        "tag_id": tag_id,
-                        "results": [],
-                        "patient": _session_patient.copy() if _session_patient else {},
-                        "order_time": datetime.datetime.now(),
-                    }
-            logging.info(
-                f"[ASTM] Order recebido | tag_id: {tag_id} | "
-                f"Priority: {record.get('priority', '?')}"
-            )
-        elif record_type == "Q":
-            specimen_id = record.get("specimen_id", "")
-            logging.info(
-                f"[ASTM] Query recebido | specimen_id: {specimen_id} | "
-                f"query_type: {record.get('query_type', '')}"
-            )
-            if specimen_id and serial_port and franchise_id:
-                # Processa Query IMEDIATAMENTE (não espera thread de polling)
-                logging.info(f"[BIDIREC] Processando Query imediatamente para {specimen_id}")
-                respond_to_query(serial_port, specimen_id, franchise_id)
-            elif specimen_id:
-                # Fallback: guarda para thread de polling
-                _pending_queries.append(specimen_id)
-        elif record_type == "R":
-            universal_test_id = record.get("universal_test_id", "")
-            test_name = record.get("test_name", "")
-            value = record.get("value", "")
-            units = record.get("units", "")
-            abnormal_flag = record.get("abnormal_flag", "")
-
-            exam_code, test = parse_universal_test_id(universal_test_id, test_name)
-            tag_id = record.get("instrument_id", "") or _current_tag_id
-
-            if not tag_id:
-                logging.warning(
-                    f"[ASTM] Result sem tag_id — ignorando | Test: {test_name}"
-                )
-                return
-
-            with _session_lock:
-                if tag_id not in _pending_batches:
-                    _pending_batches[tag_id] = {
-                        "tag_id": tag_id,
-                        "results": [],
-                        "patient": _session_patient.copy() if _session_patient else {},
-                        "order_time": datetime.datetime.now(),
-                    }
-                _pending_batches[tag_id]["results"].append({
-                    "exam_code": exam_code,
-                    "test": test,
-                    "value": value,
-                })
-
-            logging.debug(
-                f"[ASTM] Result adicionado | tag_id: {tag_id} | "
-                f"ExamCode: {exam_code} | Test: {test} | Value: {value}{units}"
-            )
-        elif record_type == "L":
-            logging.info(
-                f"[ASTM] Terminator recebido | Code: {record.get('termination_code', 'N')}"
-            )
-            finalize_session(gerados_dir)
-    except Exception as e:
-        logging.error(f"Erro ao processar registro ASTM tipo '{record_type}': {e}")
-
-
-def finalize_session(gerados_dir: str) -> None:
-    global _pending_batches, _current_tag_id, _session_patient
-
-    with _session_lock:
-        batches_to_send = dict(_pending_batches)
-        _pending_batches.clear()
-
-    if not batches_to_send:
-        logging.debug("[ASTM] Nenhum batch pendente para finalizar")
-        return
-
-    logging.info(f"[ASTM→VIDA] Finalizando sessão com {len(batches_to_send)} batch(es)")
-
-    for tag_id, batch in batches_to_send.items():
-        if not batch["results"]:
-            logging.warning(f"[ASTM→VIDA] Batch {tag_id} sem resultados — ignorando")
+def montar_pedido(
+    etiqueta: str,
+    especime: str,
+    itens: List[Dict[str, Any]],
+    depara_vida_maq: Dict[str, str],
+    agora: str,
+) -> Tuple[List[str], List[Tuple[str, str]]]:
+    """
+    Registros do pedido (H, P, um O por teste, L) e a lista (teste da máquina,
+    código do Vida) enviada. O espécime da pergunta volta igual em cada O, como
+    no exemplo do manual.
+    """
+    primeiro = itens[0] if itens else {}
+    nome = texto_ascii(primeiro.get("patient_name"), 30)
+    paciente = (
+        f"P|1||{texto_ascii(etiqueta, 22)}||{nome}|||{sexo_astm(primeiro.get('gender'))}"
+        f"||||||{idade_astm(primeiro.get('age'))}"
+    )
+    registros = ["H|\\^&", paciente]
+    testes: List[Tuple[str, str]] = []
+    vistos = set()
+    for item in itens:
+        vida = str(item.get("test") or "").strip()
+        if not vida:
             continue
-
-        payload = {
-            "franchise_credential_id": "",  # será preenchido pelo task_sender
-            "tag_id": tag_id,
-            "pkl_machine_id": "",           # será preenchido pelo task_sender
-            "results": batch["results"],
-        }
-
-        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        filename = f"exame_{timestamp}_{tag_id}.astm"
-        file_path = os.path.join(gerados_dir, filename)
-
-        try:
-            with open(file_path, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False, indent=2)
-            logging.info(
-                f"[ASTM→VIDA] Batch salvo: {filename} | tag_id: {tag_id} | "
-                f"Resultados: {len(batch['results'])}"
-            )
-        except OSError as e:
-            logging.error(f"[ASTM→VIDA] Erro ao salvar batch {filename}: {e}")
-
-    _current_tag_id = None
-    _session_patient = None
-
-
-# ═══════════════════════════════════════════════════════════
-# BIDIRECIONAL: CONSULTA DE ORDENS
-# ═══════════════════════════════════════════════════════════
-
-def build_astm_frame(frame_number: int, content: str) -> bytes:
-    data_for_checksum = chr(frame_number + 48) + content + ETX
-    checksum = calculate_checksum(data_for_checksum)
-    return (STX + chr(frame_number + 48) + content + ETX + checksum + CR + LF).encode("ascii")
-
-
-def build_astm_order_message(
-    specimen_id: str, tests: List[dict], patient: dict
-) -> bytes:
-    frames = bytearray()
-    fn = 1
-
-    # Header
-    dt = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-    hdr = f"H|\\^&|||LIS|||||PKL125||P|{dt}"
-    frames.extend(build_astm_frame(fn, hdr))
-    fn += 1
-
-    # Patient
-    pid = patient.get("patient_id", specimen_id)
-    name = f"{patient.get('last_name', '')}^{patient.get('first_name', '')}"
-    pat = f"P|1|{pid}||{name}||{patient.get('birth_date', '')}|{patient.get('gender', '')}"
-    frames.extend(build_astm_frame(fn, pat))
-    fn += 1
-
-    # Order
-    ordr = f"O|1|{specimen_id}^^^^SERUM||^^^{tests[0]['exam_code']}^{tests[0]['test']}|R||||||N||||SERUM"
-    frames.extend(build_astm_frame(fn, ordr))
-    fn += 1
-
-    # Results (um frame por teste)
-    for t in tests:
-        res = f"R|1|^^^{t['exam_code']}^{t['test']}|{t['test']}|{t.get('value', '')}|||||F"
-        frames.extend(build_astm_frame(fn, res))
-        fn += 1
-
-    # Terminator
-    frames.extend(build_astm_frame(fn, "L|1|N"))
-    return bytes(frames)
-
-
-def send_astm_message_via_serial(ser: serial.Serial, message: bytes) -> bool:
-    try:
-        # ENQ
-        ser.write(ENQ.encode("ascii"))
-        resp = _wait_for_byte(ser, [ACK, NAK], timeout=3)
-        if resp != ACK:
-            logging.warning(f"[ASTM→EQP] Handshake ENQ falhou: recebido {repr(resp)}")
-            return False
-
-        # Envia frames
-        ser.write(message)
-
-        # Aguarda EOT
-        resp = _wait_for_byte(ser, [EOT], timeout=5)
-        if resp == EOT:
-            logging.info("[ASTM→EQP] Mensagem enviada com sucesso (EOT recebido)")
-            return True
-        else:
-            logging.warning(f"[ASTM→EQP] EOT não recebido: {repr(resp)}")
-            return False
-    except Exception as e:
-        logging.error(f"[ASTM→EQP] Erro ao enviar mensagem: {e}")
-        return False
-
-
-def _wait_for_byte(ser: serial.Serial, expected: List[str], timeout: float = 3) -> Optional[str]:
-    start = time.time()
-    while time.time() - start < timeout:
-        if ser.in_waiting > 0:
-            byte = ser.read(1).decode("ascii", errors="replace")
-            if byte in expected:
-                return byte
-        time.sleep(0.05)
-    return None
-
-
-def respond_to_query(ser: serial.Serial, specimen_id: str, franchise_id: str, pkl_machine_id: str = "") -> None:
-    try:
-        url = ORDERS_API_URL.format(
-            franchise_credential_id=franchise_id,
-            tag_id=specimen_id,
-            pkl_machine_id=pkl_machine_id or ""
+        maquina = texto_ascii(depara_vida_maq.get(vida, vida))
+        if not maquina or maquina in vistos:
+            continue
+        vistos.add(maquina)
+        testes.append((maquina, vida))
+        registros.append(
+            f"O|{len(testes)}|{especime}||^^^{maquina}|R|{agora}|||||||||"
+            f"{descritor_amostra(item.get('sample_type'))}||||||||||O"
         )
-        resp = requests.get(url, timeout=10)
-        if resp.status_code != 200:
-            logging.warning(f"[BIDIREC] API de ordens retornou {resp.status_code}")
-            # Quando erro, envia EOT para finalizar sessão (igual C# legado)
-            try:
-                ser.write(EOT.encode("ascii"))
-                logging.info("[ASTM→EQP] EOT enviado (erro API)")
-            except Exception as e:
-                logging.error(f"[ASTM→EQP] Erro ao enviar EOT: {e}")
-            return
+    registros.append("L|1|N")
+    return registros, testes
 
-        data = resp.json()
-        codes = data.get("data", [])
 
-        if not codes:
-            logging.info(f"[BIDIREC] Nenhuma ordem pendente para {specimen_id} — enviando EOT")
-            # Quando não encontra, envia EOT para finalizar sessão (igual C# legado)
-            try:
-                ser.write(EOT.encode("ascii"))
-                logging.info("[ASTM→EQP] EOT enviado (nenhuma ordem)")
-            except Exception as e:
-                logging.error(f"[ASTM→EQP] Erro ao enviar EOT: {e}")
-            return
+def _nome_seguro(texto: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "_", texto) or "sem_etiqueta"
 
-        # Extrai patient do primeiro item (todos têm os mesmos dados)
-        first = codes[0]
-        patient = {
-            "patient_id": specimen_id,
-            "first_name": first.get("patient_name", ""),
-            "birth_date": first.get("birth_date", ""),
-            "gender": first.get("gender", ""),
-        }
 
-        # Monta lista de tests para o equipamento
-        tests = []
-        for item in codes:
-            tests.append({
-                "exam_code": item.get("exam_code", ""),
-                "test": item.get("test", ""),
-            })
-
-        logging.info(
-            f"[BIDIREC] {len(tests)} ordem(ns) encontrada(s) para {specimen_id}"
-        )
-        msg = build_astm_order_message(specimen_id, tests, patient)
-        send_astm_message_via_serial(ser, msg)
-    except Exception as e:
-        logging.error(f"[BIDIREC] Erro ao consultar ordens: {e}")
+def _resumo_testes(testes: List[Tuple[str, str]]) -> str:
+    return ", ".join(maq if maq == vida else f"{maq} (={vida})" for maq, vida in testes)
 
 
 # ═══════════════════════════════════════════════════════════
@@ -450,185 +250,570 @@ def respond_to_query(ser: serial.Serial, specimen_id: str, franchise_id: str, pk
 # ═══════════════════════════════════════════════════════════
 
 class AnalisadorPKL125(BaseAnalisador):
-    """Analisador para equipamento PKL 125 via ASTM E1394-97 bidirecional."""
+    """PPC 125 (PKL) via ASTM E1381/E1394, bidirecional, por serial ou TCP."""
+
+    # Atributos de classe para os testes encurtarem as esperas.
+    TIMEOUT_RESPOSTA = TIMEOUT_RESPOSTA
+    TIMEOUT_RECEPCAO = TIMEOUT_RECEPCAO
+    PAUSA_MAQUINA_OCUPADA = PAUSA_MAQUINA_OCUPADA
+    PAUSA_ANTES_DO_ENQ = PAUSA_ANTES_DO_ENQ
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # A consulta usa a mesma rota do envio (GET); sem consult_url, vale o webhook_url.
+        bruta = self.CONFIG.get("consult_url") or self.CONFIG.get("webhook_url") or ""
+        try:
+            self.CONSULT_URL = bruta.format(franchise_credential_id=self.FRANCHISE_CREDENTIAL_ID)
+        except (KeyError, IndexError, ValueError):
+            self.CONSULT_URL = bruta
+        self.PKL_MACHINE_ID = str(self.PKL_MACHINE_ID or "").strip()
+
+        self._lock_estado = threading.RLock()
+        self._lock_escrita = threading.Lock()
+        self._lock_pedidos = threading.Lock()
+        self._respostas: "queue.Queue[str]" = queue.Queue()
+        self._enviando = False
+        self._recebendo = False
+        self._ultimo_frame_em = 0.0
+        self._fila_pedidos: List[Tuple[str, str]] = []
+        self._thread_pedidos: Optional[threading.Thread] = None
+        self._zerar_recepcao()
+
+        if not self.CONSULT_URL:
+            logging.error("✗ consult_url e webhook_url vazios no config: perguntas e resultados da PKL vão falhar.")
+
+    # ── HOOKS DO BASEANALISADOR ───────────────────────────────
 
     def get_file_extension(self) -> str:
-        return '.astm'
+        return ".astm"
+
+    def _banner(self) -> None:
+        super()._banner()
+        logging.info(
+            f"Consulta pkl-125: {self.CONSULT_URL or '(vazia)'} | "
+            f"pkl_machine_id: {'configurado' if self.PKL_MACHINE_ID else 'vazio'}"
+        )
 
     def detect_complete_message(self, buffer: str) -> Tuple[Optional[str], str]:
         """
-        Detecta frame ASTM completo: STX ... ETX + checksum(2) + CR + LF.
-        Retorna (frame, buffer_restante) ou (None, buffer).
+        Uma mensagem por vez: ENQ, EOT, ACK e NAK sozinhos, ou um frame inteiro
+        (STX ... ETX/ETB + 2 dígitos do checksum; o CR LF do fim é descartado).
         """
-        while STX in buffer and ETX in buffer:
-            stx_idx = buffer.index(STX)
-            etx_idx = buffer.index(ETX, stx_idx)
-            # Frame mínimo: STX + frame_number + ETX + checksum(2) + CR + LF = 7 chars
-            frame_end = etx_idx + 5  # ETX + 2 checksum + CR + LF
-            if frame_end <= len(buffer):
-                frame = buffer[stx_idx:frame_end]
-                buffer = buffer[frame_end:]
-                if len(frame) >= 7:
-                    return frame, buffer
-                return None, buffer
-            else:
-                return None, buffer  # frame incompleto
+        inicio = next((i for i, c in enumerate(buffer) if c in INICIOS), -1)
+        if inicio < 0:
+            return None, ""  # só sobras entre frames (CR, LF)
+        buffer = buffer[inicio:]
+        if buffer[0] != STX:
+            return buffer[0], buffer[1:]
+        for i in range(1, len(buffer)):
+            c = buffer[i]
+            if c in (ETX, ETB):
+                if len(buffer) < i + 3:
+                    return None, buffer  # falta o checksum
+                return buffer[:i + 3], buffer[i + 3:]
+            if c in (STX, ENQ, EOT):
+                logging.warning(f"⚠ Frame interrompido descartado: {buffer[:i][:80]!r}")
+                return self.detect_complete_message(buffer[i:])
+        if len(buffer) > LIMITE_BUFFER:
+            logging.error(f"✗ {len(buffer)} bytes sem fim de frame descartados.")
+            return None, ""
         return None, buffer
 
     def _on_serial_message(self, raw_message: str) -> None:
-        """
-        Sobrescreve: faz parse do frame ASTM e gerencia sessão.
-        Não salva raw message — o salvamento é feito em finalize_session().
-        """
-        frame = parse_astm_frame(raw_message)
-        if frame is None:
-            logging.warning(f"[ASTM] Frame inválido recebido: {raw_message[:100]!r}")
+        """Roda na thread de leitura: responde rápido e nunca deixa exceção escapar."""
+        try:
+            if raw_message == ENQ:
+                self._ao_receber_enq()
+            elif raw_message == EOT:
+                self._ao_receber_eot()
+            elif raw_message in (ACK, NAK):
+                if self._enviando:
+                    self._respostas.put(raw_message)
+                else:
+                    logging.debug(f"{NOMES_CONTROLE[raw_message]} fora de envio; ignorado.")
+            elif raw_message.startswith(STX):
+                self._ao_receber_frame(raw_message)
+        except Exception:
+            logging.exception("✗ Erro ao tratar mensagem da PKL")
+
+    # ── RECEPÇÃO (máquina -> computador) ─────────────────────
+
+    def _zerar_recepcao(self) -> None:
+        self._texto_parcial = ""
+        self._ultimo_frame: Optional[Tuple[str, str]] = None
+        self._perguntas: List[Tuple[str, str]] = []
+        self._zerar_mensagem()
+
+    def _zerar_mensagem(self) -> None:
+        self._registros: List[str] = []
+        self._etiqueta = ""
+        self._resultados: Dict[str, List[Dict[str, str]]] = {}
+
+    def _ao_receber_enq(self) -> None:
+        with self._lock_estado:
+            if self._enviando:
+                # Os dois mandaram ENQ juntos: a máquina tem prioridade (E1381).
+                self._enviando = False
+                self._respostas.put(ENQ)
+            if self._recebendo and (self._resultados or self._texto_parcial):
+                logging.warning("⚠ A máquina recomeçou a transmissão (ENQ) sem EOT; a mensagem incompleta foi descartada.")
+            self._zerar_recepcao()
+            self._recebendo = True
+            self._ultimo_frame_em = time.monotonic()
+        if self._escrever(ACK):
+            logging.info("Máquina iniciou transmissão (ENQ); respondido ACK.")
+        else:
+            logging.error("✗ ENQ da máquina recebido, mas o ACK não pôde ser enviado.")
+
+    def _ao_receber_frame(self, frame: str) -> None:
+        dados = ler_frame(frame)
+        if dados is None:
+            logging.error(f"✗ Frame inválido recebido: {frame[:80]!r}; pedido reenvio (NAK).")
+            self._escrever(NAK)
+            return
+        if dados["calculado"] is None:
+            logging.warning(f"⚠ Frame {dados['fn']} com caractere fora do ASCII: checksum não conferido.")
+        elif dados["checksum"] != dados["calculado"]:
+            logging.error(
+                f"✗ Frame {dados['fn']} com checksum inválido (recebido {dados['checksum'] or '?'}, "
+                f"calculado {dados['calculado']}); pedido reenvio (NAK)."
+            )
+            self._escrever(NAK)
             return
 
-        if not frame.get("checksum_valid", False):
-            logging.warning(
-                f"[ASTM] Checksum inválido | Recebido: {frame.get('checksum_received')} | "
-                f"Calculado: {frame.get('checksum_calculated')}"
-            )
+        with self._lock_estado:
+            if not self._recebendo:
+                logging.warning("⚠ Frame recebido sem ENQ antes; aceito como início de transmissão.")
+                self._zerar_recepcao()
+                self._recebendo = True
+            self._ultimo_frame_em = time.monotonic()
+            repetido = (dados["fn"], dados["texto"]) == self._ultimo_frame
+            self._ultimo_frame = (dados["fn"], dados["texto"])
 
-        record = parse_astm_record(frame["fields"], frame["type"])
-        # Passa serial_port e franchise_id para processar Query imediatamente
-        process_astm_record(
-            record, self.GERADOS_DIR,
-            serial_port=self._listener._serial_port if self._listener else None,
-            franchise_id=self.FRANCHISE_CREDENTIAL_ID
-        )
+        if not self._escrever(ACK):
+            logging.error(f"✗ Frame {dados['fn']} recebido, mas o ACK não pôde ser enviado.")
+        if repetido:
+            logging.info(f"Frame {dados['fn']} repetido (a máquina não viu o ACK); confirmado de novo.")
+            return
 
-    def process_file(
-        self, filepath: str, nome_arquivo: str
-    ) -> Optional[List[Dict[str, Any]]]:
-        """
-        Processa arquivo .astm (JSON): lê e retorna o payload diretamente.
-        O arquivo .astm já é um JSON pronto para envio.
-        """
-        try:
-            with open(filepath, 'r', encoding='utf-8') as f:
-                payload = json.load(f)
-        except PermissionError:
-            logging.error(f"✗ Permissão negada ao ler: {nome_arquivo}")
-            return None
-        except FileNotFoundError:
-            logging.warning(f"Arquivo {nome_arquivo} não encontrado.")
-            return None
-        except json.JSONDecodeError as e:
-            logging.error(f"✗ JSON inválido em {nome_arquivo}: {e}")
-            return None
-        except Exception as e:
-            logging.error(f"✗ Erro ao ler {nome_arquivo}: {type(e).__name__}: {e}")
-            return None
+        with self._lock_estado:
+            self._texto_parcial += dados["texto"]
+            if not dados["final"]:
+                return
+            texto, self._texto_parcial = self._texto_parcial, ""
+            for linha in texto.split(CR):
+                linha = linha.strip()
+                if linha:
+                    self._processar_registro(linha)
 
-        if not payload or not payload.get("tag_id"):
-            logging.warning(f"Arquivo {nome_arquivo} sem tag_id — ignorando.")
-            return None
+    def _processar_registro(self, linha: str) -> None:
+        logging.debug(f"Registro recebido: {linha}")
+        campos = linha.split("|")
+        tipo = campos[0][:1].upper()
+        if tipo == "H":
+            if self._resultados:
+                logging.warning("⚠ Nova mensagem (H) antes do fim (L) da anterior; resultados anteriores gravados.")
+                self._fechar_mensagem()
+            self._zerar_mensagem()
+        self._registros.append(linha)
 
-        # Injeta franchise_credential_id e pkl_machine_id
-        payload["franchise_credential_id"] = self.FRANCHISE_CREDENTIAL_ID
-        if getattr(self, 'PKL_MACHINE_ID', ''):
-            payload["pkl_machine_id"] = self.PKL_MACHINE_ID
+        if tipo == "O":
+            especime = campo(campos, 2)
+            self._etiqueta = etiqueta_do_especime(especime)
+            if not self._etiqueta:
+                logging.error(
+                    f"✗ Amostra nº {componente(especime, 1) or '?'} sem etiqueta: a PPC 125 está no modo "
+                    f"S.No. Use o modo Sample ID (código de barras); os resultados desta amostra ficam de fora."
+                )
+        elif tipo == "R":
+            self._guardar_resultado(campos)
+        elif tipo == "Q":
+            especime = campo(campos, 2)
+            etiqueta = etiqueta_do_especime(especime)
+            self._perguntas.append((etiqueta, especime))
+            logging.info(f"Pergunta da máquina (Q): etiqueta {etiqueta or '(vazia: modo S.No)'}.")
+        elif tipo == "L":
+            self._fechar_mensagem()
 
-        # Salva TXT debug
-        try:
-            pasta_txt = os.path.join(self.ENVIADOS_DIR, "txt")
-            os.makedirs(pasta_txt, exist_ok=True)
-            nome_txt = os.path.splitext(nome_arquivo)[0] + ".txt"
-            with open(os.path.join(pasta_txt, nome_txt), "w", encoding="utf-8") as f:
-                json.dump(payload, f, indent=2, ensure_ascii=False)
-            logging.info(f"TXT salvo: {nome_txt}")
-        except Exception as e:
-            logging.warning(f"Erro ao salvar TXT: {e}")
+    def _guardar_resultado(self, campos: List[str]) -> None:
+        exame, teste = teste_do_resultado(campo(campos, 2))
+        valor = campo(campos, 3)
+        if not self._etiqueta:
+            logging.error(f"✗ Resultado {teste or '?'}={valor} sem etiqueta; fica de fora.")
+            return
+        if not teste:
+            logging.error(f"✗ Etiqueta {self._etiqueta}: resultado sem código de teste ({'|'.join(campos)}); fica de fora.")
+            return
+        if not valor:
+            logging.error(f"✗ Etiqueta {self._etiqueta}: teste {teste} veio sem valor; fica de fora.")
+            return
+        resultado = {"test": teste, "value": valor_com_virgula(valor)}
+        if exame:
+            resultado["exam_code"] = exame
+        for nome, indice in (("unit", 4), ("flag", 6), ("status", 8), ("datetime", 12)):
+            if campo(campos, indice):
+                resultado[nome] = campo(campos, indice)
+        self._resultados.setdefault(self._etiqueta, []).append(resultado)
 
-        return [payload]
-
-    def start(self) -> None:
-        """Inicia o analisador com suporte bidirecional."""
-        self._banner()
-
-        # Thread de envio
-        thread_envio = Thread(target=self._task_sender_to_webhook, daemon=True)
-        thread_envio.start()
-        logging.info("Thread de envio iniciada.")
-
-        # Health server
-        self._start_health_server()
-
-        # SerialListener
-        self._start_with_serial_listener()
-
-        # Bidirecional: thread de polling de ordens
-        if ENABLE_BIDIRECTIONAL and self._listener:
-            thread_requester = Thread(
-                target=self._exam_requester_loop, daemon=True
-            )
-            thread_requester.start()
-            logging.info("Thread de solicitação de exames iniciada.")
-
-        logging.info(f"=== {self.machine_name} Service (Python) rodando ===")
-
-        try:
-            while True:
-                time.sleep(1)
-        except KeyboardInterrupt:
-            logging.info("Interrompido pelo usuário. Encerrando...")
-            if self._listener:
-                self._listener.stop_listening()
-            if self._health:
-                self._health.stop()
-
-    def _exam_requester_loop(self) -> None:
-        """Thread que consulta a API por ordens pendentes e envia ao equipamento."""
-        logging.info(
-            f"[BIDIREC] Thread de polling iniciada. "
-            f"Intervalo: {POLL_ORDERS_INTERVAL}s"
-        )
-        while True:
+    def _fechar_mensagem(self) -> None:
+        """Fim da mensagem (L): um arquivo por etiqueta em gerados/."""
+        for etiqueta, resultados in self._resultados.items():
+            resumo = ", ".join(f"{r['test']}={r['value']}" for r in resultados)
+            agora = datetime.datetime.now()
+            nome = f"exame_{agora.strftime('%Y%m%d_%H%M%S_%f')}_{_nome_seguro(etiqueta)}.astm"
+            caminho = os.path.join(self.GERADOS_DIR, nome)
+            conteudo = {
+                "tag_id": etiqueta,
+                "results": resultados,
+                "recebido_em": agora.isoformat(timespec="seconds"),
+                "astm": list(self._registros),
+            }
             try:
-                # Processa queries pendentes da sessão ASTM
-                queries_to_process = []
-                with _session_lock:
-                    while _pending_queries:
-                        queries_to_process.append(_pending_queries.pop(0))
+                # Grava com outro nome e renomeia: o envio só vê o arquivo completo.
+                with open(caminho + ".tmp", "w", encoding="utf-8") as arquivo:
+                    json.dump(conteudo, arquivo, ensure_ascii=False, indent=2)
+                os.replace(caminho + ".tmp", caminho)
+            except OSError as e:
+                logging.error(f"✗ Etiqueta {etiqueta}: resultados ({resumo}) não gravados em gerados/: {e}")
+                continue
+            logging.info(f"✓ Recebido da máquina, etiqueta {etiqueta}: {resumo}. Gravado para envio: {nome}")
+        self._zerar_mensagem()
 
-                for specimen_id in queries_to_process:
-                    if self._listener and self._listener.is_port_open:
-                        respond_to_query(
-                            self._listener._serial_port,
-                            specimen_id,
-                            self.FRANCHISE_CREDENTIAL_ID,
-                            self.PKL_MACHINE_ID,
-                        )
+    def _ao_receber_eot(self) -> None:
+        with self._lock_estado:
+            if not self._recebendo:
+                if self._enviando:
+                    self._respostas.put(EOT)  # a máquina pediu para parar o nosso envio
+                else:
+                    logging.debug("EOT fora de transmissão; ignorado.")
+                return
+            if self._resultados:
+                logging.warning("⚠ Transmissão encerrada (EOT) sem o registro L; resultados recebidos gravados.")
+                self._fechar_mensagem()
+            if self._texto_parcial:
+                logging.warning(f"⚠ Registro incompleto descartado no EOT: {self._texto_parcial[:80]!r}")
+            perguntas = self._perguntas
+            self._zerar_recepcao()
+            self._recebendo = False
+        if perguntas:
+            logging.info(f"Máquina encerrou a transmissão (EOT): {len(perguntas)} pergunta(s) a responder.")
+            self._enfileirar_pedidos(perguntas)
+        else:
+            logging.info("Máquina encerrou a transmissão (EOT).")
 
-                self._update_health_stats()
-            except Exception as e:
-                logging.error(f"[BIDIREC] Erro no loop de polling: {e}")
+    # ── CONSULTA AO LAB-APOIO ─────────────────────────────────
 
-            time.sleep(POLL_ORDERS_INTERVAL)
+    def _consultar(self, etiqueta: str, motivo: str) -> Optional[List[Dict[str, Any]]]:
+        """
+        GET pkl-125: itens (exam_code, test, paciente...) da etiqueta. Devolve
+        [] quando a etiqueta não existe e None em erro (vale tentar de novo).
+        """
+        params = {"tag_id": etiqueta}
+        if self.PKL_MACHINE_ID:
+            params["pkl_machine_id"] = self.PKL_MACHINE_ID
+        try:
+            resp = requests.get(self.CONSULT_URL, params=params, timeout=TIMEOUT_CONSULTA)
+        except requests.RequestException as e:
+            logging.error(f"✗ Consulta da etiqueta {etiqueta} ({motivo}) falhou: {type(e).__name__}: {e}")
+            return None
+        if resp.status_code == 404:
+            logging.error(f"✗ Etiqueta {etiqueta} não encontrada no lab-apoio ({motivo}).")
+            return []
+        if resp.status_code != 200:
+            logging.error(f"✗ Consulta da etiqueta {etiqueta} ({motivo}): status {resp.status_code}: {resp.text[:300]}")
+            return None
+        try:
+            corpo = resp.json()
+        except ValueError:
+            logging.error(f"✗ Consulta da etiqueta {etiqueta} ({motivo}): resposta sem JSON.")
+            return None
+        dados = corpo.get("data") if isinstance(corpo, dict) else None
+        if isinstance(dados, dict):
+            dados = list(dados.values())
+        if not isinstance(dados, list):
+            # O lab-apoio responde 200 com data nulo quando recusa (credencial, máquina...).
+            mensagem = corpo.get("message") if isinstance(corpo, dict) else resp.text
+            logging.error(f"✗ Consulta da etiqueta {etiqueta} ({motivo}) recusada pelo lab-apoio: {str(mensagem)[:300]}")
+            return None
+        itens = [item for item in dados if isinstance(item, dict) and str(item.get("test") or "").strip()]
+        exames = sorted({str(item.get("exam_code") or "?") for item in itens})
+        logging.info(
+            f"✓ Consulta da etiqueta {etiqueta} ({motivo}): exames {', '.join(exames) or '(nenhum)'}; "
+            f"testes {', '.join(str(item['test']) for item in itens) or '(nenhum)'}."
+        )
+        return itens
+
+    # ── PEDIDO (computador -> máquina) ────────────────────────
+
+    def _enfileirar_pedidos(self, perguntas: List[Tuple[str, str]]) -> None:
+        with self._lock_pedidos:
+            self._fila_pedidos.extend(perguntas)
+            if self._thread_pedidos is None or not self._thread_pedidos.is_alive():
+                self._thread_pedidos = threading.Thread(target=self._laco_pedidos, daemon=True, name="pkl-pedidos")
+                self._thread_pedidos.start()
+
+    def _laco_pedidos(self) -> None:
+        while True:
+            with self._lock_pedidos:
+                if not self._fila_pedidos:
+                    self._thread_pedidos = None
+                    return
+                etiqueta, especime = self._fila_pedidos.pop(0)
+            try:
+                self._responder_pergunta(etiqueta, especime)
+            except Exception:
+                logging.exception(f"✗ Erro ao responder a pergunta da etiqueta {etiqueta}")
+
+    def _responder_pergunta(self, etiqueta: str, especime: str) -> None:
+        itens = self._consultar(etiqueta, "pergunta da máquina") if etiqueta else []
+        if not itens:
+            motivo = "sem etiqueta" if not etiqueta else ("sem exames" if itens == [] else "consulta falhou")
+            if self._transmitir(None, etiqueta or "(vazia)"):
+                logging.info(f"✓ Etiqueta {etiqueta or '(vazia)'}: respondido sem pedido à máquina (ENQ, EOT): {motivo}.")
+            return
+        agora = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+        registros, testes = montar_pedido(etiqueta, especime, itens, self.DEPARA_VIDA_MAQ, agora)
+        if not testes:
+            if self._transmitir(None, etiqueta):
+                logging.info(f"✓ Etiqueta {etiqueta}: respondido sem pedido à máquina (ENQ, EOT): nenhum teste.")
+            return
+        if self._transmitir(registros, etiqueta):
+            logging.info(
+                f"✓ Pedido da etiqueta {etiqueta} enviado à máquina e confirmado (ACK): {_resumo_testes(testes)}."
+            )
+
+    def _escrever(self, dados: Any) -> bool:
+        porta = self._listener._serial_port if self._listener else None
+        if porta is None:
+            return False
+        if isinstance(dados, str):
+            dados = dados.encode("ascii")
+        try:
+            with self._lock_escrita:
+                porta.write(dados)
+            return True
+        except Exception as e:
+            logging.error(f"✗ Falha ao escrever na conexão com a máquina: {type(e).__name__}: {e}")
+            return False
+
+    def _esperar_resposta(self) -> Optional[str]:
+        try:
+            return self._respostas.get(timeout=self.TIMEOUT_RESPOSTA)
+        except queue.Empty:
+            return None
+
+    def _esperar_linha_livre(self) -> None:
+        """Espera a máquina terminar a transmissão dela (EOT ou 30 s sem frame)."""
+        while True:
+            with self._lock_estado:
+                if not self._recebendo:
+                    return
+                if time.monotonic() - self._ultimo_frame_em > self.TIMEOUT_RECEPCAO:
+                    logging.warning("⚠ A transmissão da máquina parou sem EOT; linha liberada para o pedido.")
+                    self._zerar_recepcao()
+                    self._recebendo = False
+                    return
+            time.sleep(0.05)
+
+    def _abrir_envio(self, etiqueta: str, sem_pedido: bool) -> bool:
+        """ENQ até a máquina aceitar (ACK). Respeita a prioridade da máquina na disputa."""
+        for tentativa in range(1, TENTATIVAS_ENQ + 1):
+            time.sleep(self.PAUSA_ANTES_DO_ENQ)
+            self._esperar_linha_livre()
+            with self._lock_estado:
+                if self._recebendo:
+                    continue
+                while not self._respostas.empty():
+                    self._respostas.get_nowait()
+                self._enviando = True
+            if not self._escrever(ENQ):
+                self._enviando = False
+                logging.error(f"✗ Etiqueta {etiqueta}: sem conexão com a máquina para responder à pergunta.")
+                return False
+            resposta = self._esperar_resposta()
+            if resposta == ACK:
+                return True
+            self._enviando = False
+            if resposta == ENQ:
+                logging.info(f"Etiqueta {etiqueta}: a máquina começou a transmitir junto (ENQ); ela tem prioridade, o pedido vai depois.")
+                continue
+            if resposta == NAK:
+                logging.warning(
+                    f"⚠ Etiqueta {etiqueta}: máquina ocupada (NAK ao ENQ); nova tentativa em "
+                    f"{self.PAUSA_MAQUINA_OCUPADA:.0f} s ({tentativa}/{TENTATIVAS_ENQ})."
+                )
+                time.sleep(self.PAUSA_MAQUINA_OCUPADA)
+                continue
+            self._escrever(EOT)
+            logging.error(
+                f"✗ Etiqueta {etiqueta}: a máquina não respondeu ao ENQ em {self.TIMEOUT_RESPOSTA:.0f} s "
+                f"({tentativa}/{TENTATIVAS_ENQ}); enviado EOT."
+            )
+            if sem_pedido:
+                return False  # ENQ e EOT já foram: é a resposta "sem pedido" do manual
+        logging.error(f"✗ Etiqueta {etiqueta}: a máquina não aceitou a transmissão após {TENTATIVAS_ENQ} tentativas.")
+        return False
+
+    def _transmitir(self, registros: Optional[List[str]], etiqueta: str) -> bool:
+        """
+        Uma transmissão completa: ENQ, frames (cada um confirmado com ACK) e EOT.
+        Sem registros, só ENQ e EOT ("sem pedido", como pede o manual).
+        """
+        if not self._abrir_envio(etiqueta, sem_pedido=registros is None):
+            return False
+        try:
+            numero = 1
+            for registro in registros or []:
+                frames, numero = montar_frames(numero, registro)
+                for frame in frames:
+                    if not self._enviar_frame(frame, etiqueta):
+                        if self._enviando:  # se a máquina tomou a linha (ENQ), EOT atrapalharia a transmissão dela
+                            self._escrever(EOT)
+                        return False
+            if not self._escrever(EOT):
+                logging.error(f"✗ Etiqueta {etiqueta}: EOT do pedido não pôde ser enviado.")
+                return False
+            return True
+        finally:
+            self._enviando = False
+
+    def _enviar_frame(self, frame: bytes, etiqueta: str) -> bool:
+        registro = frame[2:].split(b"\r")[0].decode("ascii", errors="replace")
+        for tentativa in range(1, MAX_REENVIOS_FRAME + 2):
+            if not self._escrever(frame):
+                logging.error(f"✗ Etiqueta {etiqueta}: conexão caiu no envio do registro {registro[:40]!r}.")
+                return False
+            resposta = self._esperar_resposta()
+            if resposta in (ACK, EOT):
+                logging.debug(f"Frame confirmado ({NOMES_CONTROLE[resposta]}): {registro}")
+                return True
+            if resposta == NAK:
+                logging.warning(f"⚠ Etiqueta {etiqueta}: a máquina pediu reenvio (NAK) do registro {registro[:40]!r} ({tentativa}).")
+                continue
+            logging.error(
+                f"✗ Etiqueta {etiqueta}: a máquina não confirmou o registro {registro[:40]!r} "
+                f"em {self.TIMEOUT_RESPOSTA:.0f} s ({'ENQ' if resposta == ENQ else 'sem resposta'})."
+            )
+            return False
+        logging.error(f"✗ Etiqueta {etiqueta}: registro {registro[:40]!r} recusado {MAX_REENVIOS_FRAME + 1} vezes (NAK).")
+        return False
+
+    # ── ENVIO AO LAB-APOIO ────────────────────────────────────
+
+    def _consultar_com_retentativas(self, etiqueta: str) -> Optional[List[Dict[str, Any]]]:
+        for tentativa in range(1, base_analisador.MAX_RETRY + 1):
+            itens = self._consultar(etiqueta, f"envio, tentativa {tentativa}/{base_analisador.MAX_RETRY}")
+            if itens is not None:
+                return itens
+            if tentativa < base_analisador.MAX_RETRY:
+                time.sleep(base_analisador.RETRY_INTERVAL)
+        return None
+
+    def process_file(self, filepath: str, nome_arquivo: str) -> Optional[List[Dict[str, Any]]]:
+        """
+        Arquivo de gerados/ -> payload da rota pkl-125. Resultado sem exam_code
+        ganha o exame pela consulta (um resultado por exame que tem o teste).
+        Exceção manda o arquivo para "requisições não enviadas", com o motivo no log.
+        """
+        with open(filepath, "r", encoding="utf-8") as arquivo:
+            dados = json.load(arquivo)
+        etiqueta = str(dados.get("tag_id") or "").strip()
+        if not etiqueta:
+            raise ValueError("arquivo sem etiqueta (tag_id)")
+        resultados = [r for r in dados.get("results") or [] if isinstance(r, dict) and r.get("test")]
+        if not resultados:
+            raise ValueError(f"etiqueta {etiqueta}: arquivo sem resultados")
+
+        prontos = [
+            {"exam_code": str(r["exam_code"]).strip(), "test": str(r["test"]).strip(), "value": r.get("value")}
+            for r in resultados if str(r.get("exam_code") or "").strip()
+        ]
+        pendentes = [r for r in resultados if not str(r.get("exam_code") or "").strip()]
+        if pendentes:
+            itens = self._consultar_com_retentativas(etiqueta)
+            if itens is None:
+                raise RuntimeError(f"etiqueta {etiqueta}: consulta pkl-125 falhou em {base_analisador.MAX_RETRY} tentativas")
+            exames_do_teste: Dict[str, List[str]] = {}
+            for item in itens:
+                exames = exames_do_teste.setdefault(str(item.get("test")).strip(), [])
+                codigo = str(item.get("exam_code") or "").strip()
+                if codigo and codigo not in exames:
+                    exames.append(codigo)
+            fora = []
+            for resultado in pendentes:
+                maquina = str(resultado["test"]).strip()
+                vida = self.DEPARA_MAQ_VIDA.get(maquina, maquina)
+                exames = exames_do_teste.get(vida) or []
+                if not exames:
+                    fora.append(maquina if maquina == vida else f"{maquina} (={vida})")
+                for exame in exames:
+                    # 'test' fica com o código da máquina: a base aplica o de-para no envio.
+                    prontos.append({"exam_code": exame, "test": maquina, "value": resultado.get("value")})
+            if fora:
+                logging.error(
+                    f"✗ Etiqueta {etiqueta}: {', '.join(fora)} sem exame pedido nesta etiqueta (ou bloqueado "
+                    f"para a máquina PKL no lab-apoio); fica de fora do envio."
+                )
+        if not prontos:
+            raise ValueError(f"etiqueta {etiqueta}: nenhum resultado corresponde a exame pedido na etiqueta")
+
+        logging.info(
+            f"Etiqueta {etiqueta}: enviando ao lab-apoio "
+            + ", ".join(f"{p['exam_code']}/{p['test']}={p['value']}" for p in prontos) + "."
+        )
+        return [{
+            "franchise_credential_id": self.FRANCHISE_CREDENTIAL_ID,
+            "tag_id": etiqueta,
+            "pkl_machine_id": self.PKL_MACHINE_ID,
+            "results": prontos,
+        }]
 
 
 # ═══════════════════════════════════════════════════════════
 # PONTO DE ENTRADA
 # ═══════════════════════════════════════════════════════════
+# Lidos também pelo leitor universal (universal/leitor.py), que abre a máquina
+# com "leitor.exe --maquina pkl" e mostra o config no painel.
 
-if __name__ == "__main__":
-    AnalisadorPKL125(
-        machine_id='pkl',
-        machine_name='PKL125',
-        config_defaults={
-            'com_port': 'COM3',
-            'baud_rate': 19200,
-            'franchise_credential_id': '4e768395-1b2c-4d3e-8f9a-5c6d7e8f9a0b',
-            'pkl_machine_id': '',
-            'webhook_url': (
-                'https://apoio.internal.vidaexame.com/api/integration/pkl-125'
-                '?franchise_credential_id={franchise_credential_id}'
-            ),
-        },
-        health_port=8083,
+MACHINE_ID = 'pkl'
+MACHINE_NAME = 'PKL125'
+HEALTH_PORT = 8083
+CONFIG_DEFAULTS = {
+    # Conexão: "serial" (COM) ou "tcp" (a máquina conecta neste PC em tcp_host:tcp_port).
+    'modo': 'serial',
+    'com_port': 'COM3',
+    'baud_rate': 19200,
+    'tcp_host': '0.0.0.0',
+    'tcp_port': 5125,
+    'franchise_credential_id': '4e768395-1b2c-4d3e-8f9a-5c6d7e8f9a0b',
+    'pkl_machine_id': '',
+    'webhook_url': (
+        'https://apoio.internal.vidaexame.com/api/integration/pkl-125'
+        '?franchise_credential_id={franchise_credential_id}'
+    ),
+    # Pergunta da máquina e exame de cada resultado (GET na mesma rota do envio).
+    'consult_url': (
+        'https://apoio.internal.vidaexame.com/api/integration/pkl-125'
+        '?franchise_credential_id={franchise_credential_id}'
+    ),
+    # De-para de códigos {código da máquina: código do Vida}, aplicado no envio
+    # (campo 'test') e no pedido à máquina. Vazio de fábrica; edite por unidade.
+    'depara_codigos': {},
+}
+
+
+def criar_analisador() -> AnalisadorPKL125:
+    """Analisador com a configuração de produção (config_pkl.json ao lado do .exe)."""
+    return AnalisadorPKL125(
+        machine_id=MACHINE_ID,
+        machine_name=MACHINE_NAME,
+        config_defaults=CONFIG_DEFAULTS,
+        health_port=HEALTH_PORT,
         console_logging=True,
         redirect_stdout=False,
         use_serial_listener=True,
-    ).start()
+    )
+
+
+if __name__ == "__main__":
+    criar_analisador().start()

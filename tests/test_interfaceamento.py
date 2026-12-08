@@ -18,6 +18,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 import serial
 
@@ -109,12 +110,14 @@ MAQUINAS_SEM_IMAGEM = [nome for nome in MAQUINAS if nome != "bh5100"]
 
 
 class ServidorFalso:
-    """Webhook e rotas de imagem do lab-apoio, mais o PUT do S3."""
+    """Webhook, consulta (GET) e rotas de imagem do lab-apoio, mais o PUT do S3."""
 
     def __init__(self) -> None:
         self.requisicoes = []
         self.status_webhook = 200
         self.corpo_webhook = {"ok": True}
+        # GET (consulta pkl-125): tag_id -> itens; etiqueta fora daqui responde 404.
+        self.consultas = {}
         dono = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -164,6 +167,14 @@ class ServidorFalso:
             def do_PUT(self):
                 self._registrar()
                 self._responder(200)
+
+            def do_GET(self):
+                self._registrar()
+                etiqueta = (parse_qs(urlsplit(self.path).query).get("tag_id") or [""])[0]
+                if etiqueta in dono.consultas:
+                    self._responder(200, {"message": "ok", "data": dono.consultas[etiqueta]})
+                else:
+                    self._responder(404, {"message": "Nenhum procedimento encontrado.", "data": None})
 
         self._http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._http.daemon_threads = True
@@ -296,10 +307,12 @@ class BaseTeste(unittest.TestCase):
         )
 
     def gravar_exame(self, analisador, nome: str, conteudo: str) -> None:
-        with open(
-            os.path.join(analisador.GERADOS_DIR, nome), "w", encoding="utf-8", newline=""
-        ) as arquivo:
+        # Como os leitores fazem: grava ao lado e troca o nome. O laço de envio varre gerados/
+        # a cada 10 ms nos testes e, sem isso, às vezes lia o arquivo pela metade.
+        destino = os.path.join(analisador.GERADOS_DIR, nome)
+        with open(destino + ".tmp", "w", encoding="utf-8", newline="") as arquivo:
             arquivo.write(conteudo)
+        os.replace(destino + ".tmp", destino)
 
     def enviar_uma_vez(self, analisador) -> None:
         threading.Thread(target=analisador._task_sender_to_webhook, daemon=True).start()
@@ -418,14 +431,35 @@ class TestQuedaCOM(BaseTeste):
     def _verificar_queda(self, maquina: str) -> None:
         analisador = self.criar(maquina)
         _, _, _, nome, conteudo, _ = MAQUINAS[maquina]
+        # O watchdog só conta os exames pendentes depois que o teste gravar o exame. Sem isso, com o
+        # computador carregado (antivírus olhando os arquivos novos, outra suíte rodando), a gravação
+        # passava do prazo e o watchdog encerrava antes, com gerados/ vazio.
+        gravado = threading.Event()
+        self.addCleanup(gravado.set)
+        contar = analisador._count_pending_files
+
+        def contar_depois_de_gravar():
+            gravado.wait(15)
+            return contar()
+
+        analisador._count_pending_files = contar_depois_de_gravar
+        # Envio lento nessas condições também não é "envio travado" (0,4 s no setUp).
+        prazo = mock.patch.object(base_analisador, "DRAIN_STALL_TIMEOUT", 5.0)
+        prazo.start()
+        self.addCleanup(prazo.stop)
         self.iniciar_conectado(analisador)
 
         self.porta.cair()
         self.esperar(lambda: not analisador._serial_is_open())
         self.gravar_exame(analisador, nome, conteudo)
+        gravado.set()
         self.assertTrue(self.encerrou.wait(15), self.eventos)
 
-        self.assertTrue(self.servidor.caminhos(f"/integration/{maquina}"))
+        self.assertTrue(
+            self.servidor.caminhos(f"/integration/{maquina}"),
+            f"nada chegou ao lab-apoio; eventos={self.eventos}; "
+            f"gerados={os.listdir(analisador.GERADOS_DIR)}; enviados={os.listdir(analisador.ENVIADOS_DIR)}",
+        )
         self.assertIn(nome, os.listdir(analisador.ENVIADOS_DIR))
 
         self.assertEqual([evento[0] for evento in self.eventos], ["popup", "exit"])
