@@ -6,14 +6,14 @@ Sistema de integração para leitura de dados de analisadores laboratoriais via 
 
 | Analisador | Pasta | Protocolo | Porta Padrão |
 |---|---|---|---|
-| **BH5100** (Mindray) | `bh5100/` | HL7 via serial ou TCP/IP | COM3 / TCP 5100 |
+| **BH-5100** (URIT) | `bh5100/` | HL7 via serial ou TCP/IP | COM3 / TCP 5100 |
 | **CA-150** (URIT) | `ca150/` | HL7 via TCP/IP (a máquina não tem serial), com consulta por etiqueta | TCP 5150 |
-| **Coagmaster** (Teco) | `Coagmaster/` | Log proprietário via serial ou TCP | COM4 / TCP 5200 |
+| **Coagmaster** (Wama) | `Coagmaster/` | Log proprietário via serial ou TCP | COM4 / TCP 5200 |
 | **MEK7300** (Nihon Kohden) | `mek7300/` | Texto proprietário via serial ou TCP | COM5 / TCP 7300 |
 | **PKL 125** | `pkl/` | ASTM E1394 bidirecional via serial ou TCP | COM3 / TCP 5125 |
 | **URIT-5160** (URIT) | `urit-5160/` | HL7 via TCP/IP (ou serial), hemograma com imagens | TCP 5160 |
 | **URIT-8021A** (URIT) | `urit-8021/` | HL7 via TCP/IP (ou serial), com consulta por etiqueta | TCP 8021 |
-| **VIDAS 1600** (bioMérieux) | `vidas1600/` | HL7 via serial ou TCP | COM5 / TCP 1600 |
+| **VIDA S1600** (Vida Biotecnologia) | `vidas1600/` | HL7 via serial ou TCP | COM5 / TCP 1600 |
 
 **Serial ou TCP:** toda máquina aceita `"modo": "serial"` (usa `com_port`/`baud_rate`) ou `"modo": "tcp"` no config.
 Em TCP o programa escuta em `tcp_host:tcp_port` (`0.0.0.0` = qualquer placa de rede) e a máquina conecta no IP deste
@@ -50,7 +50,7 @@ leitor_hl7/
 ├── urit-5160/                 # Código fonte — Analisador URIT-5160 (hemograma)
 │   ├── urit5160.py            # Código principal (TCP ou serial, HL7 com imagens)
 │   └── urit5160.spec          # Config de build PyInstaller
-├── vidas1600/                 # Código fonte — Analisador VIDAS 1600 (imunoensaio)
+├── vidas1600/                 # Código fonte — Analisador VIDA S1600 (bioquímica)
 │   └── vidas1600.py           # Código principal
 ├── shared/                    # Módulos compartilhados entre analisadores
 │   ├── __init__.py
@@ -226,7 +226,7 @@ Máquina nova no leitor universal: registrar em `shared/maquinas.py`, acrescenta
 ## Funcionamento
 
 1. O serviço lê dados da porta serial do equipamento
-2. Faz o parsing da mensagem (HL7 para BH5100 e VIDAS 1600, formato proprietário para Coagmaster e MEK7300)
+2. Faz o parsing da mensagem (HL7 para BH5100 e VIDA S1600, formato proprietário para Coagmaster e MEK7300)
 3. Extrai resultados de exames e imagens (quando disponíveis)
 4. Salva arquivos na pasta `gerados/` na Área de Trabalho
 5. Uma thread em background envia os dados para o webhook
@@ -275,7 +275,7 @@ Para rotacionar um token de grupo, atualize o `config_bh5100.json` de **todos** 
 
 Não existe token global no `.env` do lab-apoio: o token é sempre o do grupo `tipo + unidade` (ou por PC com `--force`), configurado no `config_bh5100.json`.
 
-**Coagmaster, MEK7300, PKL e VIDAS 1600 não enviam imagens e funcionam sem token:** o lab-apoio só exige o token nas rotas `/api/integration/images/*`, e os `config_*.json` dessas máquinas não têm as chaves `exam_images_*`.
+**Coagmaster, MEK7300, PKL e VIDA S1600 não enviam imagens e funcionam sem token:** o lab-apoio só exige o token nas rotas `/api/integration/images/*`, e os `config_*.json` dessas máquinas não têm as chaves `exam_images_*`.
 
 Para um tipo novo (`vidas1600`, `mek7300`, ...), acrescente o tipo em `config/exam_images.php` → `machines` e crie o token do grupo com `--machine=vidas1600` (ou `mek7300`). Hoje o BH5100 e o URIT-5160 têm o código de envio de imagens (os dois são hemogramas com histogramas/scattergrams). A máquina passa a ter as chaves de imagem no config ao declarar `exam_images_url` e `exam_images_machine_token` nos seus `config_defaults`.
 
@@ -298,7 +298,7 @@ No `config_bh5100.json`, ao lado do `.exe`:
 }
 ```
 
-Na BH5100 (Mindray), no menu de comunicação/LIS do equipamento: tipo de conexão Ethernet/TCP (LIS), protocolo HL7, IP do host = IP do PC, porta = 5100. Reserve o IP do PC por MAC no roteador (se o DHCP mudar o IP, a máquina perde a conexão).
+Na BH-5100 (URIT), no menu de comunicação/LIS do equipamento: tipo de conexão Ethernet/TCP (LIS), protocolo HL7, IP do host = IP do PC, porta = 5100. Reserve o IP do PC por MAC no roteador (se o DHCP mudar o IP, a máquina perde a conexão).
 
 No modo TCP, uma conexão nova da máquina substitui a anterior. Se a máquina desconectar e não voltar em 5 minutos, vale a mesma regra da queda da COM: o programa envia `gerados/`, mostra o popup e encerra. Antes da primeira conexão não conta como queda. O ACK^R01 sai pela conexão ativa nos dois modos. Health check em `http://localhost:8080/health`.
 
@@ -553,7 +553,7 @@ branch atual. Para lançar uma versão do `leitor.exe` para as unidades, veja
 | PKL 125 | `http://localhost:8039/api/integration/pkl-125?franchise_credential_id={franchise_credential_id}` |
 | URIT-5160 | `http://localhost:8039/api/integration/urit-5160?franchise_credential_id={franchise_credential_id}` |
 | URIT-8021A | `http://localhost:8039/api/integration/urit-8021?franchise_credential_id={franchise_credential_id}` |
-| VIDAS 1600 | `http://localhost:8039/api/integration/vidas1600?franchise_credential_id={franchise_credential_id}` |
+| VIDA S1600 | `http://localhost:8039/api/integration/vidas1600?franchise_credential_id={franchise_credential_id}` |
 
 Na CA-150 e na URIT-8021A, a consulta por etiqueta também vai para o local:
 `"consult_url": "http://localhost:8039/api/interfacing/tag?franchise_credential_id={franchise_credential_id}"`.

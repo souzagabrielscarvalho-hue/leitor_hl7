@@ -34,11 +34,11 @@ class Maquina:
 
 
 MAQUINAS: List[Maquina] = [
-    Maquina("bh5100", "bh5100.bh5100", "bh5100", "BH5100 (Mindray)", "Hemograma",
+    Maquina("bh5100", "bh5100.bh5100", "bh5100", "BH-5100 (URIT)", "Hemograma",
             "HL7/MLLP serial ou TCP", "recebe"),
     Maquina("ca150", "ca150.ca150", "ca150", "CA-150 (URIT)", "Bioquímica",
             "HL7/MLLP TCP ou serial", "consulta e recebe"),
-    Maquina("coagmaster", "Coagmaster.coagmaster", "Coagmaster", "Coagmaster (Teco)", "Coagulação",
+    Maquina("coagmaster", "Coagmaster.coagmaster", "Coagmaster", "Coagmaster (Wama)", "Coagulação",
             "Texto próprio, serial ou TCP", "recebe"),
     Maquina("mek7300", "mek7300.mek7300", "mek7300", "MEK7300 (Nihon Kohden)", "Hemograma",
             "Texto com ETX, serial ou TCP", "recebe"),
@@ -48,7 +48,7 @@ MAQUINAS: List[Maquina] = [
             "HL7/MLLP TCP ou serial", "recebe"),
     Maquina("urit8021", "urit8021", "urit-8021", "URIT-8021A (URIT)", "Bioquímica",
             "HL7/MLLP TCP ou serial", "consulta e recebe"),
-    Maquina("vidas1600", "vidas1600.vidas1600", "vidas1600", "VIDAS 1600 (bioMérieux)", "Imunoensaio",
+    Maquina("vidas1600", "vidas1600.vidas1600", "vidas1600", "VIDA S1600 (Vida Biotecnologia)", "Bioquímica",
             "HL7/MLLP serial ou TCP", "recebe"),
 ]
 

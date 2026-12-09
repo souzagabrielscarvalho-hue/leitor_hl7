@@ -825,6 +825,54 @@ class TestAtualizacao(ComPastas):
         self.assertEqual(ler(exe + ".anterior", binario=True), b"exe antigo")
         self.assertFalse(os.path.exists(exe + ".novo"))
 
+    def test_instala_com_a_versao_no_nome(self):
+        exe = os.path.join(self.pasta, "leitor v7.2.0.exe")
+        with open(exe, "wb") as f:
+            f.write(b"exe antigo")
+        sessao = self.sessao(self.release())
+        info = atualizacao.verificar(sessao, "7.2.0")
+        r = atualizacao.baixar(info, exe, sessao=sessao)
+        r = atualizacao.instalar(exe, r["arquivo"], info["versao"])
+        self.assertTrue(r["ok"], r)
+        novo = os.path.join(self.pasta, "leitor v7.3.0.exe")
+        self.assertEqual(r["exe"], novo)
+        self.assertEqual(ler(novo, binario=True), b"novo exe")
+        self.assertEqual(ler(exe + ".anterior", binario=True), b"exe antigo")
+        self.assertFalse(os.path.exists(exe))
+        self.assertEqual(atualizacao.exe_para_reabrir(), novo)
+        atualizacao.EXE_INSTALADO = None
+
+    def test_nome_versionado(self):
+        self.assertEqual(atualizacao.nome_exe("leitor", "8.0.0"), "leitor v8.0.0.exe")
+        pasta = os.path.join("C:", "Leitor")
+        for atual in ("leitor.exe", "leitor v7.8.0.exe", "LEITOR V7.8.0.EXE"):
+            self.assertEqual(os.path.basename(atualizacao.caminho_versionado(os.path.join(pasta, atual), "v8.0.0")),
+                             ("LEITOR" if atual.isupper() else "leitor") + " v8.0.0.exe")
+
+    def test_inicio_com_o_windows_segue_o_exe_novo(self):
+        class Registro:
+            def __init__(self, valor):
+                self.valor = valor
+
+            def ler(self):
+                return self.valor
+
+            def gravar(self, valor):
+                self.valor = valor
+
+            def apagar(self):
+                self.valor = None
+
+        antigo = os.path.join(self.pasta, "leitor v7.2.0.exe")
+        novo = os.path.join(self.pasta, "leitor v7.3.0.exe")
+        ativo = Registro(f'"{antigo}" --ao-ligar')
+        atualizacao.transferir_inicio(antigo, novo, ativo)
+        self.assertIn(novo, ativo.valor)
+
+        desligado = Registro(None)
+        atualizacao.transferir_inicio(antigo, novo, desligado)
+        self.assertIsNone(desligado.valor)
+
     def test_sha_errado_descarta_e_mantem_o_atual(self):
         exe = os.path.join(self.pasta, "leitor.exe")
         with open(exe, "wb") as f:

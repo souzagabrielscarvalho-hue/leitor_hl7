@@ -6,8 +6,12 @@ Atualização do leitor pelas releases do GitHub (sem nada de interface).
 2. baixar(): baixa o leitor.exe da release ao lado do atual, como
    leitor.exe.novo, e confere o SHA-256 publicado pelo GitHub (campo "digest"
    do anexo) ou, na falta dele, o anexo leitor.exe.sha256;
-3. instalar(): renomeia o .exe em execução para leitor.exe.anterior (o Windows
-   permite renomear, não sobrescrever) e põe o novo no lugar.
+3. instalar(): renomeia o .exe em execução para <nome>.anterior (o Windows
+   permite renomear, não sobrescrever) e grava o novo com a versão no nome
+   ("leitor v8.0.0.exe"). O início com o Windows passa a apontar para ele.
+
+O anexo da release continua se chamando leitor.exe: é o nome que os painéis já
+instalados procuram. A versão só entra no nome do arquivo gravado no disco.
 
 Nada acontece sem o usuário pedir. As máquinas abertas continuam rodando na
 versão anterior até serem reiniciadas. Cada passo vai para o log do painel.
@@ -32,6 +36,29 @@ NOME_ANEXO = "leitor.exe"
 TIMEOUT = 15
 SUFIXO_NOVO = ".novo"
 SUFIXO_ANTERIOR = ".anterior"
+
+# "leitor.exe", "leitor v7.8.0.exe" -> base "leitor". Mesmo padrão do build (Comandos/_lib_build.ps1).
+_NOME_EXE = re.compile(r"^(?P<base>.+?)(?: v\d+\.\d+\.\d+)?\.exe$", re.I)
+
+# Caminho do .exe instalado por instalar(), para reabrir o painel na versão nova.
+EXE_INSTALADO: Optional[str] = None
+
+
+def nome_exe(base: str, versao: str = VERSAO) -> str:
+    """('leitor', '8.0.0') -> 'leitor v8.0.0.exe'."""
+    return f"{base} v{versao.lstrip('vV')}.exe"
+
+
+def caminho_versionado(exe_atual: str, versao: str) -> str:
+    """Mesmo lugar e mesmo nome do .exe atual, com a versão nova no nome."""
+    pasta, nome = os.path.split(exe_atual)
+    m = _NOME_EXE.match(nome)
+    base = m.group("base") if m else os.path.splitext(nome)[0]
+    return os.path.join(pasta, nome_exe(base, versao))
+
+
+def exe_para_reabrir() -> str:
+    return EXE_INSTALADO or sys.executable
 
 
 def versao_tupla(texto: str) -> Optional[Tuple[int, int, int]]:
@@ -180,8 +207,13 @@ def baixar(
     return {"ok": True, "arquivo": destino}
 
 
-def instalar(exe_atual: str, novo: str) -> Dict[str, Any]:
-    """Troca o .exe: atual -> .anterior, novo -> atual. Desfaz se a segunda etapa falhar."""
+def instalar(exe_atual: str, novo: str, versao: str = "") -> Dict[str, Any]:
+    """
+    Troca o .exe: atual -> .anterior, novo -> "<nome> v<versao>.exe" (sem versão, o mesmo nome do atual).
+    Desfaz se a segunda etapa falhar. Devolve {"ok", "anterior", "exe"}.
+    """
+    global EXE_INSTALADO
+    destino = caminho_versionado(exe_atual, versao) if versao else exe_atual
     anterior = exe_atual + SUFIXO_ANTERIOR
     try:
         _remover(anterior)
@@ -190,7 +222,7 @@ def instalar(exe_atual: str, novo: str) -> Dict[str, Any]:
         logging.error(f"✗ Atualização: não foi possível renomear {exe_atual} ({e}).")
         return {"ok": False, "mensagem": f"Não foi possível renomear o programa atual: {e}"}
     try:
-        os.replace(novo, exe_atual)
+        os.replace(novo, destino)
     except OSError as e:
         try:
             os.replace(anterior, exe_atual)
@@ -198,8 +230,18 @@ def instalar(exe_atual: str, novo: str) -> Dict[str, Any]:
             pass
         logging.error(f"✗ Atualização: não foi possível pôr o novo arquivo no lugar ({e}); versão anterior mantida.")
         return {"ok": False, "mensagem": f"Não foi possível instalar o novo arquivo: {e}"}
-    logging.info(f"✓ Atualização instalada em {exe_atual} (anterior guardado em {anterior}).")
-    return {"ok": True, "anterior": anterior}
+    EXE_INSTALADO = destino
+    logging.info(f"✓ Atualização instalada em {destino} (anterior guardado em {anterior}).")
+    return {"ok": True, "anterior": anterior, "exe": destino}
+
+
+def transferir_inicio(exe_antigo: str, exe_novo: str, registro: Any = None) -> None:
+    """Com o nome novo, o início com o Windows que apontava para o .exe antigo passa a apontar para o novo."""
+    from shared.painel import inicializacao
+    if os.path.normcase(exe_antigo) == os.path.normcase(exe_novo):
+        return
+    if inicializacao.estado(exe_antigo, registro).get("ativo"):
+        inicializacao.definir(True, exe_novo, registro)
 
 
 def _remover(caminho: str) -> None:

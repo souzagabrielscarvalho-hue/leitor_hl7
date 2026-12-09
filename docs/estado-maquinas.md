@@ -26,7 +26,7 @@ exames fazer, e ninguém precisa digitá-los.
 | MEK7300 | Hemograma | Sim | Não | Não | Em uso |
 | URIT-5160 | Hemograma | Sim | Sim | Não | Recém-instalada |
 | URIT-8021A | Bioquímica | Sim | Sim | Sim, mas ainda não confirmada | Em uso |
-| VIDAS 1600 | Imunoensaio | Sim | Não | Não | Pronta |
+| VIDA S1600 | Bioquímica | Sim | Não | Não | Pronta |
 
 ## Observações por máquina
 
@@ -41,7 +41,7 @@ exames fazer, e ninguém precisa digitá-los.
 - **URIT-8021A:** o envio de resultados funciona. A consulta por etiqueta ainda não foi vista funcionando na unidade:
   no programa da URIT, ela é feita pelo botão **Download** (não pelo Enviar). Também funciona em computadores com
   Windows 7.
-- **VIDAS 1600:** pronta, ligada pelo cabo serial.
+- **VIDA S1600:** pronta, ligada pelo cabo serial.
 
 ## Problemas mais comuns
 

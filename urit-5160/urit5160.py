@@ -3,7 +3,7 @@ Analisador URIT-5160 (hemograma 5-part-diff) — HL7 v2.3.1 por TCP/IP ou serial
 
 Segue o "Apêndice B – Protocolo de comunicação Externo (Interface)" do manual do
 URIT-5160. O protocolo é HL7 2.3.1 emoldurado em MLLP (<SB>...<EB><CR>, os mesmos
-VT/FS/CR do BH5100) e o conteúdo é igual ao do BH5100 (Mindray): o analisador
+VT/FS/CR do BH5100) e o conteúdo é igual ao do BH-5100 (também URIT): o analisador
 transmite ORU^R01 com MSH/PID/PV1/OBR/OBX, o código de barras no OBR-3, os 28
 parâmetros em OBX NM (WBC, NEU#, LYM#, RBC, HGB, HCT, MCV...) e, quando ligados os
 "Trans Histo"/"Trans Scatter" da tela Transmit, os 2 histogramas e os 2

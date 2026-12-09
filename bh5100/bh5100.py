@@ -2,7 +2,7 @@
 Analisador BH5100 — Integração HL7 por porta serial ou TCP/IP.
 
 Herda de BaseAnalisador e implementa apenas os hooks específicos
-do protocolo HL7/MLLP do equipamento BH5100 (Mindray).
+do protocolo HL7/MLLP do equipamento BH-5100 (URIT).
 
 Conexão escolhida no config_bh5100.json (default: serial, para não quebrar as
 unidades atuais):
@@ -275,7 +275,7 @@ def parse_hl7_to_txt(hl7_message: str) -> str:
 # ═══════════════════════════════════════════════════════════
 
 class AnalisadorBH5100(BaseAnalisador):
-    """Analisador para equipamento BH5100 (Mindray) via HL7/MLLP (serial ou TCP)."""
+    """Analisador para equipamento BH-5100 (URIT) via HL7/MLLP (serial ou TCP)."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -554,7 +554,7 @@ class AnalisadorBH5100(BaseAnalisador):
             f"- ainda pendentes (serão enviados ao reabrir): {pendentes}",
             "",
             "O programa será encerrado. Abra o bh5100.exe de novo e, no menu de",
-            "comunicação (LIS) do equipamento Mindray, reconecte ao host.",
+            "comunicação (LIS) do equipamento URIT, reconecte ao host.",
         ])
 
     def _die_no_connection(self, pendentes: int) -> None:

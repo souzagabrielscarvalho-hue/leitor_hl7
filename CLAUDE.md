@@ -1,6 +1,6 @@
 # Guia para IA: leitor_hl7
 
-Leitores das máquinas de laboratório (BH5100, CA-150, Coagmaster, MEK7300, PKL, URIT-5160, URIT-8021A, VIDAS 1600). Cada leitor vira um `.exe`
+Leitores das máquinas de laboratório (BH5100, CA-150, Coagmaster, MEK7300, PKL, URIT-5160, URIT-8021A, VIDA S1600). Cada leitor vira um `.exe`
 (PyInstaller) que roda no Windows ao lado da máquina, lê os resultados (serial ou TCP) e envia ao lab-apoio.
 
 Responda, comente o código e escreva commits em português do Brasil.
@@ -10,9 +10,12 @@ Responda, comente o código e escreva commits em português do Brasil.
 - Este repositório (público) é onde os leitores são **criados e testados**. O `HL7_integrator` (empresa) só recebe o
   código quando tudo estiver pronto e funcionando, e só quando o usuário pedir.
 - A IA não cria branch, não faz commit nem push: deixa as alterações no working tree e sugere o texto do commit.
-- A tela **Laboratório Interno > Máquinas** (`/laboratory/machines`) baixa o `.exe` e o JSON direto da branch `main`
-  deste repositório no GitHub, a cada clique (`back_vida_exame/config/laboratory_machines.php`). O que está na
-  `main` é o que as unidades instalam.
+- As telas **Laboratório Interno > Máquinas** (`/laboratory/machines`) e **Atividade de integração** baixam um ZIP
+  com o `leitor.exe` da **última release** (SHA-256 conferido; sem release, o `build/leitor/leitor vX.Y.Z.exe` da `main`)
+  e o `leitor_unidade.json` com o `franchise_credential_id` da unidade (`config.ARQUIVO_UNIDADE`), que preenche
+  a máquina nova no painel (`back_vida_exame/config/laboratory_machines.php`). Nada de `.exe` ou
+  `config_<maquina>.json` por máquina nas telas: com `config_*.json` ao lado do exe, o painel adiciona a máquina
+  sozinho (`Painel._descobrir`).
 - O leitor universal (`universal/leitor.py`, `build/leitor/leitor.exe`) roda o painel em janela nativa Qt
   (PySide6 Widgets, `shared/painel/janela.py` e `tema.py`; a lógica sem Qt fica em `nucleo.py`) e abre cada máquina
   em processo próprio com `--maquina <id>`. Nada de tela web. Cores no padrão Vida Exame (roxo `#490052` e branco):
@@ -82,12 +85,15 @@ Responda, comente o código e escreva commits em português do Brasil.
 ### 5. Sempre deixar o número da versão
 
 - A versão é uma só para todos os leitores, em `shared/versao.py` (`VERSAO`), no formato MAJOR.MINOR.PATCH. A atual
-  é **7.7.0**.
+  é **7.9.0**.
 - Toda mudança que gera `.exe` novo sobe a versão (MAJOR: muda a instalação, como config, rota ou protocolo;
   MINOR: função nova; PATCH: correção) e ganha uma entrada no `CHANGELOG.md`.
 - A versão aparece na abertura do log (`Analisador <MAQUINA> - Serviço de Integração - versão X.Y.Z`) e no
   `GET /health` (`version`). Não remova esses pontos.
 - Depois de subir a versão, recompile os `.exe` afetados para que eles mostrem o número novo.
+- O nome do `.exe` leva a versão (`leitor v8.0.0.exe`, `ca150 v8.0.0.exe`): o build grava assim e apaga o de versão
+  anterior. O anexo da release continua `leitor.exe` (`NOME_ANEXO`), porque é o que os painéis instalados procuram;
+  quem põe a versão no nome é o painel ao instalar (`atualizacao.instalar`). Teste: `tests/test_regras.py`.
 
 ### 6. Sempre criar e utilizar um endpoint separado para cada máquina
 
@@ -133,6 +139,26 @@ Responda, comente o código e escreva commits em português do Brasil.
   cores `console_ok`/`console_erro` de `tema.py`.
 - O `.log` em si é texto puro (o Bloco de Notas não mostra cor): por isso a marca `✓`/`✗` é obrigatória em toda
   linha de sucesso ou falha. Teste: `tests/test_painel.py::TestCoresDoEstado`.
+
+### 11. Máquina nova só entra no leitor.exe depois de passar no próprio `<maquina>.exe`
+
+- A máquina nova nasce como leitor próprio (`<pasta>/<maquina>.py` + `<maquina>.spec` + `Comandos/build_<maquina>.ps1`,
+  regra 7) e é compilada sozinha em `build/<pasta>/<maquina> vX.Y.Z.exe`, ao lado do `config_<maquina>.json`.
+- Só depois que esse `.exe` passar em **todos** os testes abaixo ela entra no leitor universal (registro
+  `shared/maquinas.py`, `hiddenimports` do `universal/leitor.spec` e do `universal/spec_comum.py`):
+  1. a suíte inteira (`python3 -m unittest discover -s tests`) passa, com os testes próprios da máquina (parse,
+     envio, consulta quando houver) e o teste de queda (regra 2);
+  2. o `.exe` abre no Windows, grava a abertura do log com a versão (regra 5) e responde o `GET /health`;
+  3. com a máquina (ou o simulador/COM virtual dela) ligada ao `.exe`, nos modos serial e TCP: recebe o resultado,
+     grava em `gerados/`, envia para a rota própria do lab-apoio **local** (regra 4/6), o resultado aparece na
+     etiqueta e a tentativa na Atividade de integração, com `✓`/`✗` no log (regras 1 e 10);
+  4. máquina com consulta: a pergunta da máquina é respondida com os exames da etiqueta (e etiqueta sem pedido
+     responde sem travar);
+  5. a queda da conexão segue a regra 2 (reconecta, esvazia `gerados/` e só então mostra o popup).
+- A IA não roda o `.exe` nem a máquina: entrega a lista acima para o usuário validar e só adiciona a máquina ao
+  `leitor.exe` quando ele confirmar que o `<maquina>.exe` passou. Quem compila é o usuário (`Comandos/build.sh`).
+- `tests/test_regras.py::TestMaquinaAntesDoLeitor` confere a parte que dá para checar no repositório: toda máquina
+  do registro tem spec, script de build, entrada no build de todas, `.exe` próprio em `build/` e teste próprio.
 
 ## Testes e build
 

@@ -21,6 +21,13 @@
 # Envia tudo para o PESSOAL e a EMPRESA
 /home/gabriel/Vida-Exame/leitor_hl7/Comandos/enviar.sh ambos
 
+# Envia a BRANCH ATUAL do leitor_hl7 (ultimo commit) para a BRANCH ATUAL do HL7_integrator.
+# Mostra as duas branches e os arquivos e pede confirmacao. Nao envia o pessoal.
+/home/gabriel/Vida-Exame/leitor_hl7/Comandos/enviar_branch_empresa.sh
+
+# So mostra o que mudaria no HL7_integrator (nao altera nada)
+/home/gabriel/Vida-Exame/leitor_hl7/Comandos/enviar_branch_empresa.sh --simular
+
 # Publica a VERSAO atual nas releases (as unidades atualizam pelo painel).
 # Antes: VERSAO + CHANGELOG, e o codigo ja enviado com enviar.sh.
 /home/gabriel/Vida-Exame/leitor_hl7/Comandos/release.sh

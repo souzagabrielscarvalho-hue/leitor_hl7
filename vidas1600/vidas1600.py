@@ -1,8 +1,9 @@
 ﻿"""
-Analisador VIDAS 1600 — Integração HL7 via porta serial ou TCP (bioquímico).
+Analisador VIDA S1600 — Integração HL7 via porta serial ou TCP (bioquímico).
 
 Herda de BaseAnalisador e implementa apenas os hooks específicos
-do protocolo HL7/MLLP do equipamento VIDAS 1600 (bioMérieux E-LAB).
+do protocolo HL7/MLLP do equipamento VIDA S1600 (Vida Biotecnologia), analisador de bioquímica.
+O id da máquina continua `vidas1600` (pasta, exe, config e rota no lab-apoio).
 """
 
 import os
@@ -25,7 +26,7 @@ EB = chr(0x1C)
 CR = chr(0x0D)
 
 # ═══════════════════════════════════════════════════════════
-# MAPEAMENTO DE TESTES → EXAM_CODE (VIDAS 1600)
+# MAPEAMENTO DE TESTES → EXAM_CODE (VIDA S1600)
 # ═══════════════════════════════════════════════════════════
 
 TEST_TO_EXAM_CODE = {
@@ -54,7 +55,7 @@ TEST_TO_EXAM_CODE = {
 
 
 # ═══════════════════════════════════════════════════════════
-# FUNÇÕES DE PARSE HL7 (VIDAS 1600-specific)
+# FUNÇÕES DE PARSE HL7 (VIDA S1600)
 # ═══════════════════════════════════════════════════════════
 
 def _clean_hl7(message: str) -> List[str]:
@@ -77,7 +78,7 @@ def _extract_identifiers(segments: List[str]) -> Tuple[str, str, str]:
 
 def parse_hl7_to_dict(hl7_message: str) -> dict:
     """
-    Extrai dados de uma mensagem HL7 ORU^R01 do VIDAS 1600.
+    Extrai dados de uma mensagem HL7 ORU^R01 da VIDA S1600.
     Retorna dict com FileName, ExamCode, results_by_exam e campos raiz.
     """
     result: Dict[str, Any] = {}
@@ -139,7 +140,7 @@ def parse_hl7_to_dict(hl7_message: str) -> dict:
             )
 
     except Exception as e:
-        logging.error(f"Erro ao parsear HL7 do VIDAS 1600: {e}")
+        logging.error(f"Erro ao parsear HL7 da VIDA S1600: {e}")
         return {}
 
     return result
@@ -193,7 +194,7 @@ def parse_hl7_to_txt(hl7_message: str) -> str:
 # ═══════════════════════════════════════════════════════════
 
 class AnalisadorVIDAS1600(BaseAnalisador):
-    """Analisador para equipamento VIDAS 1600 (bioMérieux) via HL7/MLLP."""
+    """Analisador para equipamento VIDA S1600 (Vida Biotecnologia) via HL7/MLLP."""
 
     def get_file_extension(self) -> str:
         return '.hl7'

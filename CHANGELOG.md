@@ -3,6 +3,44 @@
 Versão única para todos os leitores, definida em `shared/versao.py`. Ela aparece na abertura do
 `analisador_<maquina>.log` e no `GET /health`.
 
+## 7.9.0 - 2026-12-09
+
+- Ping: botão **Consultar etiqueta** no diálogo. Confere a conexão com a unidade sem gravar nada: chama a consulta
+  centralizada do lab-apoio (`GET /interfacing/tag`, com o `franchise_credential_id` e o `tag_id`) e lista o
+  paciente e os exames pendentes por interfaceamento, com os atributos (código, nome e unidade). A rota vem do
+  `consult_url` quando ele já é `/interfacing/tag` (CA-150 e URIT-8021A); nas demais máquinas, sai do `webhook_url`.
+  Etiqueta sem procedimento (404) aparece como "conexão OK" com aviso. Na CA-150 e na URIT-8021A, clicar num
+  atributo preenche o código do item; na PKL, o exame e o teste; nas outras, o item segue o nome da máquina.
+  Enter na etiqueta só consulta (o diálogo não tem mais botão padrão, para não enviar o ping sem querer).
+- Fabricantes corrigidos no painel (`shared/maquinas.py`), nas docstrings, no README e nos docs. Vinham do README
+  do `HL7_integrator` (junho/2026), sem fonte: a BH-5100 é da URIT (não Mindray), o Coagmaster é da Wama (não
+  Teco) e a "VIDAS 1600 (bioMérieux)" é a VIDA S1600, analisador de bioquímica da Vida Biotecnologia; o setor
+  dela passa de Imunoensaio para Bioquímica. O id `vidas1600`, as pastas, os exes, os configs e as rotas não mudam.
+- Comandos (só no repositório pessoal): `Comandos/enviar_branch_empresa.sh` envia o último commit da branch atual do
+  leitor_hl7 para a branch atual do HL7_integrator, sem enviar o pessoal (mostra as branches e os arquivos e pede
+  confirmação; `--simular` só mostra). O `_sincronizar_e_enviar_empresa.sh` deixa de apagar o `.gitignore` da empresa.
+
+## 7.8.0 - 2026-12-08
+
+- Os executáveis levam a versão no nome: `leitor v7.8.0.exe`, `ca150 v7.8.0.exe` etc. O build
+  (`Comandos/_lib_build.ps1`) lê a versão de `shared/versao.py` e apaga da pasta o exe de versão anterior
+  (`test_get_only.exe` fica sem versão). Na atualização pelo painel, o novo é gravado como `leitor vX.Y.Z.exe`, o
+  antigo vira `.anterior`, o painel reabre pelo nome novo e o "Iniciar com o Windows" passa a apontar para ele.
+  O anexo da release continua `leitor.exe`, o nome que os painéis instalados procuram.
+- Painel: `leitor_unidade.json` ao lado do `leitor.exe` (vem no ZIP baixado em Laboratório Interno > Máquinas)
+  traz o `franchise_credential_id` da unidade, que passa a preencher a máquina nova ao adicioná-la. Config que já
+  existe nunca é trocado; UUID inválido é ignorado. Teste: `tests/test_unidade_pacote.py`.
+- Painel: botão **Ping** na página de cada máquina. Simula o envio de um exame pela máquina: monta um exame
+  teste (etiqueta, exame, item e valor, com padrões por máquina) no mesmo formato que o leitor dela manda e
+  envia pela rota da própria máquina (`webhook_url` do config salvo, com o `franchise_credential_id`). Sem rota
+  nova no lab-apoio: o envio é tratado como qualquer outro, grava o valor se a etiqueta tiver o exame e fica na
+  Atividade de Integração como tentativa da máquina. O diálogo mostra a resposta da rota (200 sem `data` é
+  recusa, como no envio de verdade), o que foi enviado e a rota. Lógica em `shared/painel/ping.py` (sem Qt),
+  testes em `tests/test_ping.py`.
+- Painel: a opção pré-selecionada na lista dos combos (ex.: Adicionar máquina) ficava com texto escuro sobre o roxo
+  forte, ilegível. Os combos passam a sair de `tema.combo()`, com `QStyledItemDelegate`, e a lista segue as regras
+  `::item` do tema (realce em `destaque_suave` com o texto normal, nos temas claro e escuro).
+
 ## 7.7.0 - 2026-12-08
 
 - Junta as duas linhas que existiam desde a 7.3.0: a do leitor universal com painel (7.4.0 a 7.6.0, branch

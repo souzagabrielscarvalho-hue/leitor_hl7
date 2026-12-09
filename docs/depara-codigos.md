@@ -62,7 +62,7 @@ que precisa ser verificado antes de confiar no de-para em cada uma:
 - **PKL** (coagulação, ASTM): o código do atributo é o campo **`test`**, não
   `code`. A base também traduz `test`, então o de-para funciona — mas confirme,
   ao configurar, que você está mapeando o valor de `test` (não o `exam_code`).
-- **BH5100, MEK7300, VIDAS1600** (hemograma): o payload é **plano**
+- **BH5100, MEK7300** (hemograma) **e VIDAS1600** (bioquímica): o payload é **plano**
   (`ExamCode` + um campo por parâmetro), não tem `results` com código por item.
   O de-para atual **não age** nessas máquinas. Na prática os códigos de hemograma
   (WBC, RBC, HGB…) costumam já bater com o Vida; se um dia precisarem de

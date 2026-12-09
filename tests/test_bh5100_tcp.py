@@ -1,5 +1,5 @@
 """
-Testes do modo TCP da BH5100 (Mindray): ACK, gravação em gerados/ e queda.
+Testes do modo TCP da BH-5100 (URIT): ACK, gravação em gerados/ e queda.
 
 Espelha tests/test_ca150.py::TestTCP e tests/test_urit8021.py::TestTCP. Sobe o
 leitor em modo TCP numa porta efêmera (tcp_port: 0), conecta um socket cliente e

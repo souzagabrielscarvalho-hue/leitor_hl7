@@ -11,6 +11,7 @@ from typing import Dict
 from PySide6.QtCore import QByteArray, QRectF, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QComboBox, QStyledItemDelegate
 
 CLARO: Dict[str, str] = {
     "fundo": "#faf8fb", "painel": "#ffffff", "painel2": "#f8f5f9", "painel3": "#f2ecf4",
@@ -64,6 +65,7 @@ CAMINHOS = {
     "cadeado_aberto": ["M4 7.5h8v6H4z", "M5.5 7.5V5.5a2.5 2.5 0 0 1 4.9-.7", "M8 10v1.2"],
     "sair": ["M6.5 3H3v10h3.5", "M10 5l3 3-3 3", "M13 8H6.5"],
     "tema": ["M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12z", "M8 2v12", "M8 5.5h3.5", "M8 8h4.5", "M8 10.5h3.5"],
+    "ping": ["M8 9.5a1.2 1.2 0 1 0 0 .01", "M5.2 6.7a4 4 0 0 1 5.6 0", "M3 4.5a7 7 0 0 1 10 0", "M8 10.7V14"],
     "olho": ["M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z", "M8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"],
 }
 PREENCHIDOS = {"iniciar", "parar"}
@@ -131,6 +133,16 @@ def led(cor: str, tamanho: int = 10) -> QPixmap:
     p.end()
     pix.setDevicePixelRatio(escala)
     return pix
+
+
+def combo() -> QComboBox:
+    """
+    QComboBox do painel. O QStyledItemDelegate faz a lista seguir as regras `::item` da folha de estilo; com o
+    delegate padrão, o Fusion pinta o item realçado com o Highlight da paleta e o texto fica ilegível.
+    """
+    caixa = QComboBox()
+    caixa.setItemDelegate(QStyledItemDelegate(caixa))
+    return caixa
 
 
 def aplicar_paleta(app, c: Dict[str, str]) -> None:
@@ -231,7 +243,11 @@ QLineEdit[invalido="true"], QComboBox[invalido="true"] {{ border-color: {c['erro
 QLineEdit:disabled, QComboBox:disabled {{ background: {c['painel2']}; color: {c['texto2']}; border-color: {c['linha']}; }}
 #RotuloNome:disabled {{ color: {c['texto2']}; }}
 QCheckBox:disabled {{ color: {c['texto3']}; }}
-QComboBox QAbstractItemView {{ background: {c['painel']}; border: 1px solid {c['linha_forte']}; selection-background-color: {c['destaque_suave']}; selection-color: {c['texto']}; }}
+/* O popup usa o QStyledItemDelegate de combo() (o delegate nativo do Fusion ignora estas regras e pintava o item
+   pré-selecionado com o roxo forte da paleta sob o texto escuro, ilegível). */
+QComboBox QAbstractItemView {{ background: {c['painel']}; border: 1px solid {c['linha_forte']}; outline: none; }}
+QComboBox QAbstractItemView::item {{ min-height: 24px; padding: 0 8px; color: {c['texto']}; background: {c['painel']}; }}
+QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selected {{ background: {c['destaque_suave']}; color: {c['texto']}; }}
 QCheckBox {{ color: {c['texto2']}; spacing: 6px; }}
 
 #Leituras {{ background: {c['painel']}; border: 1px solid {c['linha']}; border-radius: 3px; }}

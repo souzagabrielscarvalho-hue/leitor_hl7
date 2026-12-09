@@ -1,6 +1,6 @@
 """
 Modo TCP da base (shared/conexao_tcp.py) nas máquinas que antes só tinham
-serial: Coagmaster, MEK7300, PKL e VIDAS 1600. A BH5100 tem TCP próprio
+serial: Coagmaster, MEK7300, PKL e VIDA S1600. A BH5100 tem TCP próprio
 (tests/test_bh5100_tcp.py), como a CA-150 e a URIT-8021A.
 
 A máquina conecta no programa (servidor TCP local, porta escolhida pelo

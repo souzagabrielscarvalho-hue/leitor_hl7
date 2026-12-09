@@ -25,7 +25,8 @@ def reabrir_programa() -> bool:
         flags = 0
         if sys.platform.startswith("win"):
             flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-        subprocess.Popen([sys.executable, "--apos-atualizar"], close_fds=True, creationflags=flags)
+        # Depois de instalar, o .exe novo tem outro nome ("leitor v8.0.0.exe").
+        subprocess.Popen([atualizacao.exe_para_reabrir(), "--apos-atualizar"], close_fds=True, creationflags=flags)
         logging.info("✓ Painel reaberto na versão nova.")
         return True
     except OSError as e:
@@ -169,7 +170,10 @@ class DialogoVersao(QDialog):
             r = atualizacao.baixar(info, exe, progresso=lambda feito, total: self.progresso.emit(feito, total))
             if not r["ok"]:
                 return r
-            return atualizacao.instalar(exe, r["arquivo"])
+            r = atualizacao.instalar(exe, r["arquivo"], info.get("versao", ""))
+            if r["ok"]:
+                atualizacao.transferir_inicio(exe, r["exe"])
+            return r
 
         self.ponte.executar(trabalho, self._instalado)
 

@@ -78,6 +78,28 @@ CAMPOS: Dict[str, Dict[str, Any]] = {
 # Chaves que não podem vir preenchidas de fábrica: identificam a unidade.
 CHAVES_DA_UNIDADE = ("franchise_credential_id", "exam_images_machine_token", "pkl_machine_id")
 
+# Unidade do pacote baixado no Vida Exame (Laboratório Interno > Máquinas): fica ao lado do leitor.exe, com o
+# franchise_credential_id que preenche a máquina nova. Nunca vai versionado com UUID real.
+ARQUIVO_UNIDADE = "leitor_unidade.json"
+
+
+def unidade_padrao(*pastas: Optional[str]) -> str:
+    """
+    franchise_credential_id do leitor_unidade.json (pastas dadas, depois a do leitor.exe), ou "" sem arquivo
+    válido. Só preenche máquina nova: config existente nunca é trocado.
+    """
+    from shared.painel import raiz
+    vistas = []
+    for pasta in [*pastas, app_dir(), raiz.pasta_programa()]:
+        if not pasta or pasta in vistas:
+            continue
+        vistas.append(pasta)
+        dados, _ = _ler_arquivo(os.path.join(pasta, ARQUIVO_UNIDADE))
+        valor = str((dados or {}).get("franchise_credential_id") or "").strip()
+        if UUID.match(valor):
+            return valor
+    return ""
+
 
 def app_dir() -> str:
     """Pasta do config, a mesma do config_loader (ao lado do .exe)."""
@@ -115,7 +137,8 @@ def _ler_arquivo(caminho: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]
 def ler(maquina_id: str, pasta: Optional[str] = None) -> Dict[str, Any]:
     """
     Valores para a tela: os do arquivo, completados pelos defaults. Sem arquivo,
-    as chaves da unidade ficam vazias, para não sugerir a credencial de outra.
+    as chaves da unidade ficam vazias, para não sugerir a credencial de outra; só o
+    franchise_credential_id vem do leitor_unidade.json do pacote, quando houver.
     """
     defaults = maquinas.config_defaults(maquina_id)
     caminho = caminho_config(maquina_id, pasta)
@@ -125,6 +148,8 @@ def ler(maquina_id: str, pasta: Optional[str] = None) -> Dict[str, Any]:
     for chave in chaves(maquina_id):
         if arquivo is not None and chave in arquivo:
             valores[chave] = arquivo[chave]
+        elif chave == "franchise_credential_id" and arquivo is None:
+            valores[chave] = unidade_padrao(pasta)
         elif chave in CHAVES_DA_UNIDADE:
             valores[chave] = ""
         else:

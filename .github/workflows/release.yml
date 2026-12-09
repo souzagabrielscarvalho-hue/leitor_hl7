@@ -76,6 +76,8 @@ jobs:
             notas.md
           retention-days: 14
       - name: Publica a release
+        # O anexo continua "leitor.exe" (sem versão no nome): é o nome que os painéis instalados procuram
+        # (NOME_ANEXO em shared/painel/atualizacao.py). Ao instalar, o painel grava "leitor vX.Y.Z.exe".
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}

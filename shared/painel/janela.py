@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from shared import maquinas
 from shared.painel import tema
 from shared.painel.nucleo import Painel
 
@@ -696,7 +697,7 @@ class FormConfig(QWidget):
 
         info = None
         if tipo == "opcoes":
-            ed = QComboBox()
+            ed = tema.combo()
             for v, texto in campo["opcoes"]:
                 ed.addItem(texto, v)
             i = ed.findData(valor)
@@ -707,7 +708,7 @@ class FormConfig(QWidget):
                 ed.currentIndexChanged.connect(self._aplicar_modo)
             vl.addWidget(ed)
         elif tipo == "porta":
-            ed = QComboBox()
+            ed = tema.combo()
             ed.setEditable(True)
             ed.setProperty("mono", True)
             ed.setMaximumWidth(360)
@@ -918,7 +919,7 @@ class PaginaAdicionar(QWidget):
         grade.setColumnMinimumWidth(0, 240)
         grade.setColumnStretch(1, 1)
 
-        self.modelo = QComboBox()
+        self.modelo = tema.combo()
         self.modelo.setMinimumWidth(360)
         self.modelo.currentIndexChanged.connect(self._mudou)
         self.descricao = rotulo(nome="Ajuda")
@@ -1145,6 +1146,9 @@ class PaginaMaquina(QWidget):
         self.bt_reiniciar = QPushButton(tema.icone("reiniciar", c["texto"], 14), "Reiniciar")
         self.bt_parar = QPushButton(tema.icone("parar", c["erro"], 14), "Parar")
         definir_prop(self.bt_parar, "papel", "perigo")
+        self.bt_ping = QPushButton(tema.icone("ping", c["texto"], 14), "Ping")
+        self.bt_ping.setToolTip("Testa a conexão com a unidade: consulta uma etiqueta (exames e atributos, sem "
+                                "gravar nada) e, se quiser, envia um exame teste pela rota da máquina.")
         self.bt_remover = QPushButton(tema.icone("remover", c["texto2"], 14), "")
         self.bt_remover.setToolTip("Remover da lista (o arquivo de configuração fica na pasta)")
         self.ck_ao_ligar = QCheckBox("Iniciar ao ligar")
@@ -1154,10 +1158,11 @@ class PaginaMaquina(QWidget):
         l1.addSpacing(6)
         l1.addWidget(self.ck_ao_ligar)
         l1.addStretch(1)
-        for b in (self.bt_iniciar, self.bt_reiniciar, self.bt_parar, self.bt_remover):
+        for b in (self.bt_ping, self.bt_iniciar, self.bt_reiniciar, self.bt_parar, self.bt_remover):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             cl.addWidget(b)
         self.bt_remover.clicked.connect(lambda: self.exigir_admin(self._remover))
+        self.bt_ping.clicked.connect(self._ping)
         self.bt_iniciar.clicked.connect(lambda: self._acao("iniciar"))
         self.bt_reiniciar.clicked.connect(lambda: self._acao("reiniciar"))
         self.bt_parar.clicked.connect(lambda: self._acao("parar"))
@@ -1236,6 +1241,10 @@ class PaginaMaquina(QWidget):
         self.timer_log.timeout.connect(self._tick_log)
         self.timer_log.start(INTERVALO_LOG_MS)
         self.abas.currentChanged.connect(lambda _: self._tick_log())
+
+    def _ping(self) -> None:
+        if self.m.get("id"):
+            DialogoPing(self, self.painel, self.ponte, self.c, self.m["id"]).exec()
 
     def definir_acesso(self, admin: bool) -> None:
         self.form.definir_acesso(admin)
@@ -1573,6 +1582,203 @@ class PaginaPortas(QWidget):
 # ═══════════════════════════════════════════════════════════
 # LOGIN DE ADMINISTRADOR
 # ═══════════════════════════════════════════════════════════
+
+class DialogoPing(QDialog):
+    """
+    Ping da máquina, para a unidade do config salvo, em dois passos:
+    1. Consultar etiqueta: lista os exames pendentes por interfaceamento e os atributos (só lê, não grava).
+       Clicar num atributo preenche o exame/item do envio, nas máquinas que mandam o código do Vida.
+    2. Enviar ping: simula o envio de um exame (etiqueta, exame e um item com valor) pela rota da máquina. O
+       lab-apoio trata como envio comum e registra na Atividade de integração.
+    """
+
+    def __init__(self, parent: QWidget, painel: Painel, ponte: Ponte, c: Dict[str, str], maquina_id: str) -> None:
+        super().__init__(parent)
+        self.painel, self.ponte, self.c, self.maquina_id = painel, ponte, c, maquina_id
+        titulo_maquina = maquinas.obter(maquina_id).titulo
+        self.setWindowTitle(f"Ping - {titulo_maquina}")
+        self.setMinimumWidth(620)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+
+        topo = QHBoxLayout()
+        ico = QLabel()
+        ico.setPixmap(tema.icone("ping", c["destaque"], 20).pixmap(20, 20))
+        topo.addWidget(ico, 0, Qt.AlignmentFlag.AlignVCenter)
+        topo.addWidget(rotulo(f"Ping - {titulo_maquina}", "CabecaNome"), 1)
+        lay.addLayout(topo)
+
+        valores = painel.ler_config(maquina_id)["valores"]
+        unidade = str(valores.get("franchise_credential_id") or "").strip() or "(vazio)"
+        from shared.painel import ping
+        self.formato = ping.formato(maquina_id) or ping.Formato(lambda *a: {})
+        # Onde o envio aparece no Vida Exame: a tentativa da própria máquina, como os envios de verdade.
+        destino = ping.DESTINO_NO_SISTEMA
+        ajuda = rotulo("1. Consultar etiqueta: confere a conexão com a unidade e lista os exames e atributos "
+                       "da etiqueta, sem gravar nada.\n2. Enviar ping: simula o envio de um exame por esta máquina, "
+                       "pela rota dela. Se a etiqueta tiver o exame, o valor é gravado nela como um resultado da "
+                       "máquina: use uma etiqueta de teste.", "Ajuda")
+        ajuda.setWordWrap(True)
+        lay.addWidget(ajuda)
+        rota = ping.url_envio(valores).split("?", 1)[0] or "(vazio)"
+        rota_consulta = ping.url_consulta(valores).split("?", 1)[0] or "(vazio)"
+        info = rotulo(f"Unidade (franchise_credential_id): {unidade}\nConsulta: {rota_consulta}\n"
+                      f"Rota da máquina: {rota}\nDestino: {destino}", "Mono", selecionavel=True)
+        info.setWordWrap(True)
+        lay.addWidget(info)
+
+        grade = QGridLayout()
+        grade.setHorizontalSpacing(10)
+        grade.setVerticalSpacing(6)
+        self.etiqueta = QLineEdit()
+        self.etiqueta.setPlaceholderText("Leia ou digite a etiqueta")
+        self.exame = QLineEdit(self.formato.exame_padrao)
+        self.exame.setPlaceholderText("Código do exame (ex.: GLI)")
+        self.item = QLineEdit(self.formato.item_padrao)
+        self.item.setPlaceholderText(self.formato.dica_item)
+        self.valor = QLineEdit(ping.VALOR_PADRAO)
+        self.valor.setPlaceholderText("Valor teste")
+        linha = 0
+        for nome, campo in (("Etiqueta", self.etiqueta), ("Exame", self.exame),
+                            (self.formato.rotulo_item, self.item), ("Valor", self.valor)):
+            if campo is self.exame and not self.formato.usa_exame:
+                continue
+            grade.addWidget(rotulo(nome, "RotuloNome"), linha, 0)
+            grade.addWidget(campo, linha, 1)
+            # Enter na etiqueta só consulta (não grava); nos outros campos, envia o ping.
+            campo.returnPressed.connect(self.consultar if campo is self.etiqueta else self.enviar)
+            linha += 1
+        lay.addLayout(grade)
+
+        self.tabela = QTableWidget(0, 4)
+        self.tabela.setHorizontalHeaderLabels(["EXAME", "ATRIBUTO", "NOME", "UNIDADE"])
+        self.tabela.verticalHeader().hide()
+        self.tabela.setShowGrid(False)
+        self.tabela.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tabela.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tabela.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        cab = self.tabela.horizontalHeader()
+        cab.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        cab.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        cab.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.tabela.setMinimumHeight(160)
+        self.tabela.cellClicked.connect(self._escolher_atributo)
+        self.tabela.hide()
+        lay.addWidget(self.tabela, 1)
+
+        self.faixa = Faixa(c)
+        lay.addWidget(self.faixa)
+        self.detalhe = rotulo(nome="Mono", selecionavel=True)
+        self.detalhe.setWordWrap(True)
+        self.detalhe.hide()
+        lay.addWidget(self.detalhe)
+
+        botoes = QHBoxLayout()
+        botoes.addStretch(1)
+        fechar = QPushButton("Fechar")
+        fechar.clicked.connect(self.reject)
+        self.bt_consultar = QPushButton("Consultar etiqueta")
+        self.bt_consultar.setToolTip("Lista os exames e atributos da etiqueta na unidade (não grava nada).")
+        self.bt_consultar.clicked.connect(self.consultar)
+        self.bt_enviar = QPushButton(tema.icone("ping", c["destaque_texto"], 14), "Enviar ping")
+        definir_prop(self.bt_enviar, "papel", "primario")
+        # Sem botão padrão: o Enter de cada campo decide (senão o Enter na etiqueta também enviaria o ping).
+        for b in (fechar, self.bt_consultar, self.bt_enviar):
+            b.setAutoDefault(False)
+            b.setDefault(False)
+        self.bt_enviar.clicked.connect(self.enviar)
+        botoes.addWidget(fechar)
+        botoes.addWidget(self.bt_consultar)
+        botoes.addWidget(self.bt_enviar)
+        lay.addLayout(botoes)
+
+    def consultar(self) -> None:
+        if not self.bt_consultar.isEnabled():
+            return
+        etiqueta = self.etiqueta.text().strip()
+        if not etiqueta:
+            self.faixa.mostrar("aviso", "Informe a etiqueta.")
+            self.etiqueta.setFocus()
+            return
+        self.bt_consultar.setEnabled(False)
+        self.faixa.mostrar("info", "Consultando a etiqueta na unidade...")
+        self.detalhe.hide()
+        self.ponte.executar(lambda: self.painel.consultar_etiqueta(self.maquina_id, etiqueta),
+                            self._resultado_consulta)
+
+    def _resultado_consulta(self, r: Dict[str, Any]) -> None:
+        self.bt_consultar.setEnabled(True)
+        from shared.painel import ping
+        dados = r.get("dados") or {}
+        exames = dados.get("exams") or []
+        self.tabela.setRowCount(0)
+        for ex in exames:
+            for at in ex.get("attributes") or []:
+                linha = self.tabela.rowCount()
+                self.tabela.insertRow(linha)
+                nome_exame, nome_at = str(ex.get("exam_name") or ""), str(at.get("name") or "")
+                nome = nome_at if nome_at == nome_exame else f"{nome_exame} - {nome_at}".strip(" -")
+                textos = (str(ex.get("exam_code") or ""), str(at.get("code") or ""), nome, str(at.get("unit") or ""))
+                for col, texto in enumerate(textos):
+                    self.tabela.setItem(linha, col, QTableWidgetItem(texto))
+        self.tabela.setVisible(self.tabela.rowCount() > 0)
+        if r.get("ok"):
+            msg = r.get("mensagem") or "Etiqueta encontrada."
+            if exames and (self.formato.exame_da_consulta or self.formato.item_da_consulta):
+                msg += " Clique num atributo para usá-lo no envio."
+            self.faixa.mostrar("ok", f"Conexão com a unidade OK. {msg}")
+        elif r.get("status") == 404:
+            # A unidade e a rota responderam: a conexão está boa, só a etiqueta não tem procedimento.
+            self.faixa.mostrar("aviso", f"Conexão com a unidade OK, mas: {r.get('mensagem')}")
+        else:
+            self.faixa.mostrar("erro", r.get("mensagem") or "A consulta da etiqueta falhou.")
+        linhas = ping.descrever_consulta(dados)[:1]  # paciente; os exames ficam na tabela
+        if r.get("url"):
+            linhas.append(f"Consulta: {str(r['url']).split('?', 1)[0]}")
+        self.detalhe.setText("\n".join(linhas))
+        self.detalhe.setVisible(bool(linhas))
+
+    def _escolher_atributo(self, linha: int, _col: int) -> None:
+        exame = self.tabela.item(linha, 0).text() if self.tabela.item(linha, 0) else ""
+        codigo = self.tabela.item(linha, 1).text() if self.tabela.item(linha, 1) else ""
+        if self.formato.exame_da_consulta and exame:
+            self.exame.setText(exame)
+        if self.formato.item_da_consulta and codigo:
+            self.item.setText(codigo)
+        if not (self.formato.exame_da_consulta or self.formato.item_da_consulta):
+            self.faixa.mostrar("info", f"Nesta máquina o {self.formato.rotulo_item.lower()} é o nome do item na "
+                                       f"máquina ({self.formato.dica_item}), não o código do Vida: preencha à mão.")
+
+    def enviar(self) -> None:
+        if not self.bt_enviar.isEnabled():
+            return
+        etiqueta = self.etiqueta.text().strip()
+        exame = self.exame.text().strip() if self.formato.usa_exame else ""
+        item, valor = self.item.text().strip(), self.valor.text().strip()
+        for campo, vazio, aviso in ((self.etiqueta, not etiqueta, "Informe a etiqueta do exame teste."),
+                                    (self.exame, self.formato.usa_exame and not exame, "Informe o código do exame."),
+                                    (self.item, not item, f"Informe o {self.formato.rotulo_item.lower()}.")):
+            if vazio:
+                self.faixa.mostrar("aviso", aviso)
+                campo.setFocus()
+                return
+        self.bt_enviar.setEnabled(False)
+        self.faixa.mostrar("info", "Enviando o exame teste pela rota da máquina...")
+        self.detalhe.hide()
+        self.ponte.executar(lambda: self.painel.ping(self.maquina_id, etiqueta, exame, item, valor), self._resultado)
+
+    def _resultado(self, r: Dict[str, Any]) -> None:
+        self.bt_enviar.setEnabled(True)
+        from shared.painel import ping
+        if r.get("ok"):
+            self.faixa.mostrar("ok", r.get("mensagem") or "Exame teste aceito pelo lab-apoio.")
+        else:
+            self.faixa.mostrar("erro", r.get("mensagem") or "O envio do exame teste falhou.")
+        linhas = ping.descrever(r)
+        self.detalhe.setText("\n".join(linhas))
+        self.detalhe.setVisible(bool(linhas))
+
 
 class DialogoLogin(QDialog):
     """Pede a senha mestra. A conferência (PBKDF2, ~0,5 s) roda fora da thread da janela."""

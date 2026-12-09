@@ -32,13 +32,14 @@ MSG="${1:-}"
 
 echo "EMPRESA: sincronizando codigo de $SRC para $DST ..."
 
-# 1) Remove da empresa os arquivos versionados que sumiram do pessoal.
+# 1) Remove da empresa os arquivos versionados que sumiram do pessoal. Os pessoais e o
+#    .gitignore saem das duas listas: sem isso, o .gitignore da empresa era apagado.
 while IFS= read -r arq; do
     [ -n "$arq" ] || continue
     git -C "$DST" rm -q --ignore-unmatch -- "$arq" >/dev/null 2>&1 || true
 done < <(comm -13 \
-            <(git -C "$SRC" ls-files | grep -vE "$EXCLUIR" | sort) \
-            <(git -C "$DST" ls-files | sort))
+            <(git -C "$SRC" -c core.quotepath=off ls-files | grep -vE "$EXCLUIR" | sort) \
+            <(git -C "$DST" -c core.quotepath=off ls-files | grep -vE "$EXCLUIR" | sort))
 
 # 2) Copia os arquivos versionados do pessoal (menos os pessoais) para a empresa.
 git -C "$SRC" ls-files -z \

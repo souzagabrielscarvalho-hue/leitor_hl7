@@ -5,7 +5,9 @@
 #   . "$PSScriptRoot\_lib_build.ps1"
 #   Build-Maquina "<maquina>"
 #
-# Compila no Windows com o PyInstaller e copia o .exe para build\<maquina>\.
+# Compila no Windows com o PyInstaller e copia o .exe para build\<maquina>\,
+# com a versao de shared\versao.py no nome ("ca150 v8.0.0.exe"). O exe de
+# versao anterior na pasta e apagado. test_get_only fica sem versao.
 # Velocidade: cada exe tem o proprio cache em build_cache\<nome> (fora do git),
 # reaproveitado no build seguinte (sem --clean). Para compilar do zero, defina
 # LEITOR_BUILD_LIMPO=1 antes (ex.: depois de trocar a versao do Python).
@@ -28,6 +30,13 @@ $MaquinasWin7 = @("urit8021")
 $PythonWin7Versao = "3.8.10"
 $PythonWin7Dir    = Join-Path $env:LOCALAPPDATA "leitor_hl7\python38-32"
 $VenvWin7Dir      = Join-Path $env:LOCALAPPDATA "leitor_hl7\venv38-32"
+
+function Get-Versao {
+    # VERSAO = "X.Y.Z" de shared\versao.py (a mesma do log e do /health).
+    $texto = Get-Content -Raw -Encoding UTF8 (Join-Path (Get-ProjectRoot) "shared\versao.py")
+    if ($texto -match '(?m)^VERSAO\s*=\s*"(\d+\.\d+\.\d+)"') { return $Matches[1] }
+    throw "VERSAO nao encontrada em shared\versao.py"
+}
 
 function Resolver-PythonWin7 {
     # Python portatil do pacote NuGet oficial "pythonx86": nao instala nada no
@@ -95,7 +104,7 @@ function Invoke-Nativo {
 }
 
 function Compilar {
-    param([string]$Nome, [string]$SpecDir, [string]$DestDir, [bool]$VerificarImport = $true)
+    param([string]$Nome, [string]$SpecDir, [string]$DestDir, [bool]$VerificarImport = $true, [bool]$Versionar = $true)
 
     $python  = Resolver-Python $Nome
     $logDir  = Join-Path (Get-ProjectRoot) "build_logs"
@@ -159,7 +168,13 @@ function Compilar {
     }
 
     if (-not (Test-Path $DestDir)) { New-Item -ItemType Directory -Path $DestDir -Force | Out-Null }
-    Copy-Item -Path $exeDist -Destination $DestDir -Force
+    $nomeFinal = if ($Versionar) { "$Nome v$(Get-Versao).exe" } else { "$Nome.exe" }
+    # Exe de versao anterior (ou sem versao) sai da pasta: so fica o da versao atual.
+    # Se estiver aberto, o Windows recusa e o build para aqui com o erro.
+    Get-ChildItem -Path $DestDir -Filter "*.exe" |
+        Where-Object { $_.Name -match ("^" + [regex]::Escape($Nome) + "( v\d+\.\d+\.\d+)?\.exe$") -and $_.Name -ne $nomeFinal } |
+        Remove-Item -Force
+    Copy-Item -Path $exeDist -Destination (Join-Path $DestDir $nomeFinal) -Force
 
     # Sobras de builds antigos (antes do build_cache) na pasta do spec.
     foreach ($temp in @("dist", "build")) {
@@ -169,7 +184,7 @@ function Compilar {
 
     $segundos = [int]((Get-Date) - $inicio).TotalSeconds
     Write-Host " OK (${segundos}s)" -ForegroundColor Green
-    Write-Host "       $(Join-Path $DestDir "$Nome.exe")" -ForegroundColor DarkGray
+    Write-Host "       $(Join-Path $DestDir $nomeFinal)" -ForegroundColor DarkGray
 }
 
 function Build-Maquina {
@@ -196,7 +211,7 @@ function Build-Maquina {
     # test_get_only: compila na pasta do pkl e vai para build\pkl. Sem verificar
     # o import, pois o script abre config_pkl.json ao ser importado.
     if ($nome -eq "test_get_only") {
-        Compilar "test_get_only" (Join-Path $root "pkl") (Join-Path $root "build\pkl") -VerificarImport:$false
+        Compilar "test_get_only" (Join-Path $root "pkl") (Join-Path $root "build\pkl") -VerificarImport:$false -Versionar:$false
         return
     }
 

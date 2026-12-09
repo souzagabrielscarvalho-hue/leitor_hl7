@@ -368,6 +368,19 @@ class Painel:
     def ler_config(self, maquina_id: str, pasta: Optional[str] = None) -> Dict[str, Any]:
         return config.ler(maquina_id, pasta or self.pasta_de(maquina_id))
 
+    def ping(self, maquina_id: str, etiqueta: str, exame: str = "", item: str = "", valor: str = "") -> Dict[str, Any]:
+        """
+        Simula o envio de um exame pela máquina: exame teste no formato dela, para a rota dela, com o config salvo
+        (não o que está sendo editado na tela). Não pede a senha: só lê o config.
+        """
+        from shared.painel import ping
+        return ping.enviar(maquina_id, self.ler_config(maquina_id)["valores"], etiqueta, exame, item, valor)
+
+    def consultar_etiqueta(self, maquina_id: str, etiqueta: str) -> Dict[str, Any]:
+        """Ping, passo de consulta: exames e atributos da etiqueta na unidade do config salvo. Só lê."""
+        from shared.painel import ping
+        return ping.consultar(self.ler_config(maquina_id)["valores"], etiqueta)
+
     def salvar_config(self, maquina_id: str, valores: Dict[str, Any]) -> Dict[str, Any]:
         negado = self._negado(f"Salvar a configuração de {maquinas.obter(maquina_id).titulo}")
         if negado:

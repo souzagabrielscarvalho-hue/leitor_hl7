@@ -87,12 +87,23 @@ class TestExeEJsonJuntos(unittest.TestCase):
         self.assertEqual(len(minusculas), len(set(minusculas)), pastas)
         for pasta in pastas:
             arquivos = os.listdir(os.path.join(BUILD, pasta))
-            exes = [a for a in arquivos if a.endswith(".exe") and a not in ("leitor.exe", "test_get_only.exe")]
+            exes = [a for a in arquivos if a.endswith(".exe") and not a.startswith(("leitor", "test_get_only"))]
             for exe in exes:
                 with self.subTest(pasta=pasta, exe=exe):
-                    maquina = exe[:-4]
+                    maquina = re.sub(r" v\d+\.\d+\.\d+$", "", exe[:-4])
                     jsons = [a for a in arquivos if re.fullmatch(rf"config_{maquina}(\.example)?\.json", a)]
                     self.assertTrue(jsons, f"build/{pasta}/{exe} sem config_{maquina}.json ao lado")
+
+    @unittest.skipUnless(os.path.isdir(BUILD), "sem a pasta build/")
+    def test_exes_tem_a_versao_no_nome(self):
+        # "<nome> vX.Y.Z.exe" (Comandos/_lib_build.ps1); test_get_only é ferramenta, não máquina.
+        for pasta in os.listdir(BUILD):
+            caminho = os.path.join(BUILD, pasta)
+            if not os.path.isdir(caminho):
+                continue
+            for exe in (a for a in os.listdir(caminho) if a.endswith(".exe") and a != "test_get_only.exe"):
+                with self.subTest(pasta=pasta, exe=exe):
+                    self.assertRegex(exe, r"^[A-Za-z0-9_]+ v\d+\.\d+\.\d+\.exe$")
 
     def test_build_da_coagmaster_vai_para_a_pasta_do_json(self):
         with open(os.path.join(RAIZ, "Comandos", "_lib_build.ps1"), encoding="utf-8") as f:
