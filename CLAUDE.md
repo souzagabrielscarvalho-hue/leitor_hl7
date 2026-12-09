@@ -85,7 +85,8 @@ Responda, comente o código e escreva commits em português do Brasil.
 ### 5. Sempre deixar o número da versão
 
 - A versão é uma só para todos os leitores, em `shared/versao.py` (`VERSAO`), no formato MAJOR.MINOR.PATCH. A atual
-  é **7.9.0**.
+  é **9.0.0**. A numeração foi recalculada commit a commit em 09/12/2026 (as antigas 7.x viraram 8.0.0 a 9.0.0;
+  tabela em `docs/historico-versoes.md`): use o mesmo critério ao subir a versão.
 - Toda mudança que gera `.exe` novo sobe a versão (MAJOR: muda a instalação, como config, rota ou protocolo;
   MINOR: função nova; PATCH: correção) e ganha uma entrada no `CHANGELOG.md`.
 - A versão aparece na abertura do log (`Analisador <MAQUINA> - Serviço de Integração - versão X.Y.Z`) e no

@@ -7,6 +7,9 @@ Siga MAJOR.MINOR.PATCH e anote cada versão no CHANGELOG.md:
 - PATCH: correção.
 
 A versão aparece na abertura do log (analisador_<maquina>.log) e no GET /health.
+
+Numeração recalculada em 09/12/2026 commit a commit (as antigas 7.x viraram 8.0.0 a 9.0.0):
+veja o topo do CHANGELOG.md e docs/historico-versoes.md.
 """
 
-VERSAO = "7.9.0"
+VERSAO = "9.0.0"

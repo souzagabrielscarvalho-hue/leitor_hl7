@@ -147,7 +147,7 @@ não é o do build local: o GitHub Actions compila o dele a partir do commit da 
 2. **Envie o código** para o repositório (terminal do VSCode/WSL):
 
    ```bash
-   Comandos/enviar.sh pessoal "Versão 7.4.0: ..."
+   Comandos/enviar.sh pessoal "Versão 9.0.1: ..."
    ```
 
 3. **Lance a release:**
@@ -183,8 +183,8 @@ continuam lendo só o repositório de `REPOSITORIO`. Num fork, o Actions vem des
 Sem WSL, dá para criar a tag à mão (sem as conferências do `release.sh`):
 
 ```bash
-git tag -a v7.4.0 -m "Leitor HL7 7.4.0"
-git push https://github.com/souzagabrielscarvalho-hue/leitor_hl7.git refs/tags/v7.4.0
+git tag -a v9.0.1 -m "Leitor HL7 9.0.1"
+git push https://github.com/souzagabrielscarvalho-hue/leitor_hl7.git refs/tags/v9.0.1
 ```
 
 ### Linux

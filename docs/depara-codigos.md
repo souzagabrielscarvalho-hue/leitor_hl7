@@ -90,7 +90,7 @@ Normal) ou imprimindo o relatório de parâmetro do item.
   aparecem na máquina (OBX.4) e no Vida (`attribute_code`).
 - Na abertura, o log mostra o de-para ativo; a cada resultado traduzido, uma
   linha mostra `HDLE→HDL`.
-- É mudança de código do leitor: versão **7.3.0** (`shared/versao.py` +
+- É mudança de código do leitor: versão **8.3.0** (antiga 7.3.0) (`shared/versao.py` +
   `CHANGELOG.md`); os `.exe` afetados precisam ser **recompilados**.
 
 ## De-para x clonar o item (CA-150)

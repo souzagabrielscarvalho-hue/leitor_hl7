@@ -20,7 +20,7 @@ from typing import Any, Dict, Tuple
 
 # Só existem no config da máquina que as declara nos defaults: máquina sem
 # imagem não ganha chave de token e só o PKL tem pkl_machine_id. As chaves de
-# conexão TCP (modo, tcp_host, tcp_port) valem para todas desde a 7.3.0.
+# conexão TCP (modo, tcp_host, tcp_port) valem para todas desde a 8.3.0 (antiga 7.3.0).
 CHAVES_OPCIONAIS = (
     "pkl_machine_id", "exam_images_url", "exam_images_machine_token",
     "modo", "tcp_host", "tcp_port", "consult_url",
