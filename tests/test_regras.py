@@ -2,7 +2,8 @@
 Regras que valem para o leitor universal e para todas as máquinas (CLAUDE.md):
 
 - a pasta Analisador<MAQUINA> fica sempre na Área de Trabalho;
-- o .exe e o JSON de apoio (config_<maquina>.json) ficam sempre juntos.
+- o .exe e o JSON de apoio (config_<maquina>.json) ficam sempre juntos;
+- máquina só entra no leitor.exe depois de ter o próprio <maquina>.exe, build e testes (regra 11).
 
 As cores do log (verde no envio correto, vermelho no erro) ficam em test_painel.py, porque
 precisam do Qt.
@@ -110,6 +111,53 @@ class TestExeEJsonJuntos(unittest.TestCase):
             texto = f.read()
         self.assertIn('$pastaBuild = @{ "coagmaster" = "Coagmaster" }', texto)
         self.assertTrue(os.path.isfile(os.path.join(RAIZ, "Coagmaster", "coagmaster.spec")))
+
+
+# Testes que olham todas as máquinas juntas (painel, ping etc.): não contam como teste próprio da máquina.
+TESTES_GERAIS = {"test_painel.py", "test_ping.py", "test_regras.py", "test_unidade_pacote.py", "test_compat_py38.py"}
+PASTA_BUILD = {"coagmaster": "Coagmaster"}  # mesmo mapa $pastaBuild do Comandos/_lib_build.ps1
+
+
+class TestMaquinaAntesDoLeitor(unittest.TestCase):
+    """
+    Regra 11: a máquina só entra no registro do leitor universal depois de existir e passar como leitor próprio.
+    Aqui fica o que dá para conferir no repositório; o teste do .exe com a máquina é do usuário.
+    """
+
+    def _ler(self, *caminho: str) -> str:
+        with open(os.path.join(RAIZ, *caminho), encoding="utf-8") as f:
+            return f.read()
+
+    def test_cada_maquina_tem_spec_e_script_de_build(self):
+        todas = self._ler("Comandos", "build_todas.ps1")
+        for m in maquinas.MAQUINAS:
+            with self.subTest(maquina=m.id):
+                self.assertTrue(os.path.isfile(os.path.join(RAIZ, m.pasta, f"{m.id}.spec")),
+                                f"{m.pasta}/{m.id}.spec não existe")
+                self.assertTrue(os.path.isfile(os.path.join(RAIZ, "Comandos", f"build_{m.id}.ps1")),
+                                f"Comandos/build_{m.id}.ps1 não existe")
+                self.assertIn(f'"{m.id}"', todas, f"{m.id} fora do $maquinas de Comandos/build_todas.ps1")
+
+    @unittest.skipUnless(os.path.isdir(BUILD), "sem a pasta build/")
+    def test_cada_maquina_tem_o_proprio_exe(self):
+        for m in maquinas.MAQUINAS:
+            with self.subTest(maquina=m.id):
+                pasta = os.path.join(BUILD, PASTA_BUILD.get(m.id, m.id))
+                exes = [a for a in os.listdir(pasta) if re.fullmatch(rf"{m.id} v\d+\.\d+\.\d+\.exe", a)] \
+                    if os.path.isdir(pasta) else []
+                self.assertTrue(exes, f"build/{os.path.basename(pasta)}/{m.id} vX.Y.Z.exe não existe: compile e "
+                                      f"teste o leitor próprio antes de pôr a máquina no leitor.exe")
+
+    def test_cada_maquina_tem_teste_proprio_e_de_queda(self):
+        pasta = os.path.join(RAIZ, "tests")
+        textos = {a: self._ler("tests", a) for a in os.listdir(pasta)
+                  if a.startswith("test_") and a.endswith(".py") and a not in TESTES_GERAIS}
+        for m in maquinas.MAQUINAS:
+            with self.subTest(maquina=m.id):
+                proprios = [a for a, t in textos.items() if m.id in t.lower()]
+                self.assertTrue(proprios, f"nenhum teste próprio cita {m.id}")
+                self.assertTrue(any("queda" in textos[a].lower() for a in proprios),
+                                f"nenhum teste de {m.id} cobre a queda da conexão (regra 2)")
 
 
 if __name__ == "__main__":
