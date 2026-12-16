@@ -10,6 +10,19 @@ protocolo padrão), MINOR para função nova e PATCH para correção. Merges, do
 recompilações sem mudança de código não sobem a versão. O começo é o commit inicial (1.0.0, 18/05/2026), as antigas
 7.0.0 a 7.9.0 viraram 8.0.0 a 9.0.0 e a tabela commit a commit está em `docs/historico-versoes.md`.
 
+## 9.0.1 - 2026-12-11
+
+PATCH: a PKL em TCP não encerra mais a cada transmissão.
+
+- O programa da PPC 125 conecta ao leitor só no **Enviar dados** (RELATÓRIO) e no **Receber** (PROGRAMAÇÃO > LIS) e
+  fecha a conexão no fim. O leitor tratava isso como queda: 5 minutos depois do envio, mostrava o popup "Conexão
+  perdida" e encerrava, e o painel ficava com a PKL **Parada** (visto em campo em 11/12/2026).
+- Gancho novo na base, `TCP_CONEXAO_POR_TRANSMISSAO` (padrão `False`), ligado só na PKL: o fim da conexão não é
+  queda, o log registra "✓ A máquina encerrou a conexão ... ao fim da transmissão" e o `/health` dá `port_open`
+  verdadeiro enquanto a porta escuta (painel com ONLINE). Coagmaster, MEK7300 e VIDA S1600 seguem com a regra de
+  queda de sempre.
+- A abertura do log mostra `Conexão: TCP, porta N` em vez de `Porta Serial: COMx` quando a máquina está em TCP.
+
 ## 9.0.0 - 2026-12-09
 
 MAJOR: a VIDAS 1600 muda a porta TCP padrão de 5160 para 1600 (instalação em TCP precisa da porta nova na máquina).

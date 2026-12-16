@@ -40,8 +40,11 @@ class PortaTCP:
         host: str,
         porta: int,
         ao_falhar_escuta: Optional[Callable[[OSError], None]] = None,
+        por_transmissao: bool = False,
     ) -> None:
         self.host = host
+        # A máquina conecta só para transmitir e fecha no fim (PPC 125): fechar normal não é queda.
+        self.por_transmissao = por_transmissao
         self.porta = porta
         self._ao_falhar_escuta = ao_falhar_escuta
         self._cond = threading.Condition()
@@ -225,7 +228,10 @@ class PortaTCP:
                 self._cond.notify_all()
         _fechar(cliente)
         if caiu and not self._encerrada:
-            logging.warning(f"⚠ Conexão TCP com a máquina perdida ({endereco}): {motivo}.")
+            if self.por_transmissao and motivo == "a máquina fechou a conexão":
+                logging.info(f"✓ A máquina encerrou a conexão ({endereco}) ao fim da transmissão; aguardando a próxima.")
+            else:
+                logging.warning(f"⚠ Conexão TCP com a máquina perdida ({endereco}): {motivo}.")
 
 
 def _fechar(sock: Optional[socket.socket]) -> None:

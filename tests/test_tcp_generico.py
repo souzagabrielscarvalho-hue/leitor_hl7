@@ -94,9 +94,6 @@ class TestQuedaTCP(BaseTCP):
     def test_queda_mek7300(self) -> None:
         self._verificar_queda("mek7300")
 
-    def test_queda_pkl(self) -> None:
-        self._verificar_queda("pkl")
-
     def test_queda_vidas1600(self) -> None:
         self._verificar_queda("vidas1600")
 
@@ -151,6 +148,43 @@ class TestQuedaTCP(BaseTCP):
         self.assertIn("Porta ocupada", self.eventos[0][1])
         self.assertIn(str(porta), self.eventos[0][2])
         self.assertFalse(self.encerrou.is_set())
+
+
+class TestPKLConexaoPorTransmissao(BaseTCP):
+    """
+    O programa da PPC 125 conecta só no "Enviar dados" e no "Receber" e fecha no fim
+    (TCP_CONEXAO_POR_TRANSMISSAO): o fim da conexão não é queda, não há popup nem
+    encerramento, e a máquina conta como conectada enquanto a porta escuta.
+    """
+
+    def test_fim_da_conexao_nao_e_queda(self) -> None:
+        analisador = self.criar_tcp("pkl")
+        with mock.patch.object(base_analisador, "CONNECTION_DEADLINE", 1.0):
+            porta = self.iniciar_tcp(analisador)
+            with self.assertLogs(level="INFO") as logs:
+                self.conectar(porta).close()
+                self.esperar(lambda: analisador._porta_tcp.ja_conectou and not analisador._porta_tcp.is_open)
+                self._sleep_real(1.5)
+            self.assertTrue(analisador._serial_is_open())
+            self.assertTrue(analisador._conexao_ativa())
+            self.assertEqual(self.eventos, [])
+            self.assertFalse(self.encerrou.is_set())
+            texto = "\n".join(logs.output)
+            self.assertIn("ao fim da transmissão", texto)
+            self.assertNotIn("perdida", texto)
+            self.assertNotIn("sem conexão", texto)
+            # A próxima transmissão conecta de novo normalmente.
+            self.conectar(porta)
+            self.esperar(lambda: analisador._porta_tcp.is_open)
+
+    def test_antes_de_escutar_nao_conta_como_conectada(self) -> None:
+        analisador = self.criar_tcp("pkl")
+        self.assertFalse(analisador._conexao_ativa())
+
+    def test_outras_maquinas_continuam_com_conexao_permanente(self) -> None:
+        for maquina in ("coagmaster", "mek7300", "vidas1600"):
+            with self.subTest(maquina=maquina):
+                self.assertFalse(self.criar_tcp(maquina).TCP_CONEXAO_POR_TRANSMISSAO)
 
 
 class TestRecebeTCP(BaseTCP):

@@ -456,6 +456,12 @@ class BaseAnalisador:
         use_serial_listener: Se True, usa SerialListener; senão, loop inline.
     """
 
+    # Gancho do TCP genérico: a máquina abre uma conexão para cada transmissão e
+    # fecha no fim (a PPC 125 só conecta no "Enviar dados" / "Receber"). Assim o
+    # fim da conexão não é queda (o watchdog não encerra) e a máquina conta como
+    # conectada enquanto a porta escuta. Padrão: conexão permanente.
+    TCP_CONEXAO_POR_TRANSMISSAO = False
+
     def __init__(
         self,
         machine_id: str,
@@ -693,7 +699,10 @@ class BaseAnalisador:
         logging.info(
             f"Data/Hora de início: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
         )
-        logging.info(f"Porta Serial: {self.COM_PORT} | Baud Rate: {self.BAUD_RATE}")
+        if self._em_tcp():
+            logging.info(f"Conexão: TCP, porta {self.TCP_PORT} (a máquina conecta neste computador)")
+        else:
+            logging.info(f"Porta Serial: {self.COM_PORT} | Baud Rate: {self.BAUD_RATE}")
         logging.info(f"Webhook: {self.WEBHOOK_URL}")
         if self.FRANCHISE_CREDENTIAL_ID:
             logging.info(f"Franchise Credential ID: {self.FRANCHISE_CREDENTIAL_ID}")
@@ -1003,6 +1012,8 @@ class BaseAnalisador:
         """
         if self._em_tcp():
             porta = self._porta_tcp
+            if self.TCP_CONEXAO_POR_TRANSMISSAO:
+                return True
             return porta is None or not porta.ja_conectou or porta.is_open
         if self._use_serial_listener:
             return self._listener is not None and self._listener.is_port_open
@@ -1016,7 +1027,11 @@ class BaseAnalisador:
         considera aberto enquanto a máquina nunca conectou.
         """
         if self._em_tcp():
-            return self._porta_tcp is not None and self._porta_tcp.is_open
+            porta = self._porta_tcp
+            if self.TCP_CONEXAO_POR_TRANSMISSAO:
+                # Sem conexão entre uma transmissão e outra: vale a porta escutando.
+                return porta is not None and porta.escutando.is_set()
+            return porta is not None and porta.is_open
         return self._serial_is_open()
 
     def _count_pending_files(self) -> int:
@@ -1274,9 +1289,16 @@ class BaseAnalisador:
 
     def _criar_porta_tcp(self) -> None:
         if self._porta_tcp is None:
-            self._porta_tcp = PortaTCP(self.TCP_HOST, self.TCP_PORT, ao_falhar_escuta=self._avisar_porta_tcp_ocupada)
+            self._porta_tcp = PortaTCP(
+                self.TCP_HOST,
+                self.TCP_PORT,
+                ao_falhar_escuta=self._avisar_porta_tcp_ocupada,
+                por_transmissao=self.TCP_CONEXAO_POR_TRANSMISSAO,
+            )
         self._porta_tcp.iniciar()
         logging.info(f"Modo TCP: a máquina conecta neste computador em {self.TCP_HOST}:{self.TCP_PORT}.")
+        if self.TCP_CONEXAO_POR_TRANSMISSAO:
+            logging.info("A máquina conecta só para transmitir e fecha no fim: o fim da conexão não é queda.")
 
     def _close_serial_handle(self, ser: Optional[serial.Serial]) -> None:
         """Fecha o handle serial com segurança, ignorando erros."""
@@ -1413,7 +1435,7 @@ class BaseAnalisador:
                 try:
                     if self._health and self._listener:
                         self._health.update_stats(
-                            port_open=self._listener.is_port_open,
+                            port_open=self._conexao_ativa(),
                             bytes_received=self._listener.bytes_recebidos,
                             messages_processed=self._listener.mensagens_processadas,
                             buffer_size=0,

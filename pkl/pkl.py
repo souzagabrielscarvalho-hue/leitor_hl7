@@ -257,6 +257,9 @@ class AnalisadorPKL125(BaseAnalisador):
     TIMEOUT_RECEPCAO = TIMEOUT_RECEPCAO
     PAUSA_MAQUINA_OCUPADA = PAUSA_MAQUINA_OCUPADA
     PAUSA_ANTES_DO_ENQ = PAUSA_ANTES_DO_ENQ
+    # Em TCP, o programa da PPC 125 conecta só no "Enviar dados" (RELATÓRIO) e no
+    # "Receber" (PROGRAMAÇÃO > LIS) e fecha no fim: isso não é queda.
+    TCP_CONEXAO_POR_TRANSMISSAO = True
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)

@@ -471,6 +471,13 @@ O `config_pkl.json` escolhe a conexão:
 
 Sem `consult_url`, a consulta usa o `webhook_url` (a mesma rota). Health check em `http://localhost:8083/health`.
 
+**PKL em TCP:** o programa da PPC 125 (tela "Configurar Parâmetros do Sistema", quadro "Configuração do sistema
+LIS": Servidor IP = IP deste PC, Porta = 5125, depois **Selecionar** e reiniciar o programa) só conecta quando envia:
+**Enviar dados** na tela RELATÓRIO (resultado) ou **Receber** em PROGRAMAÇÃO > LIS > TCP/IP (pedido da etiqueta). No
+fim ele fecha a conexão. Por isso, na PKL, o fim da conexão não é queda (`TCP_CONEXAO_POR_TRANSMISSAO`): sem popup,
+sem encerrar, e o painel mostra a máquina conectada enquanto a porta escuta. Fixe o IP do PC do leitor (reserva no
+roteador ou IP manual).
+
 ## Queda da conexão COM
 
 Vale para todas as máquinas, em serial e em TCP. Em TCP, antes da primeira conexão da máquina não conta como queda, e uma conexão nova que substitui a anterior também não. O envio de resultados e imagens roda em uma thread separada da leitura serial, então continua com a COM caída.
