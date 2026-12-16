@@ -10,6 +10,13 @@ protocolo padrão), MINOR para função nova e PATCH para correção. Merges, do
 recompilações sem mudança de código não sobem a versão. O começo é o commit inicial (1.0.0, 18/05/2026), as antigas
 7.0.0 a 7.9.0 viraram 8.0.0 a 9.0.0 e a tabela commit a commit está em `docs/historico-versoes.md`.
 
+## 9.1.2 - 2026-12-16
+
+PATCH: a tela "Sobre o Leitor HL7" não mostra mais o endereço do repositório.
+
+- Saíram o link do topo e o botão "Abrir página da release". Verificar, baixar e instalar continuam iguais.
+- Se o download falhar, a tela diz o que conferir; o detalhe técnico fica no log do painel.
+
 ## 9.1.1 - 2026-12-16
 
 PATCH: ajustes no painel novo da 9.1.0 (Status com frases, "Avançado", adicionar em passos, Testar conexão).

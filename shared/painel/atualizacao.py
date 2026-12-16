@@ -90,7 +90,7 @@ def pode_atualizar_sozinho() -> bool:
 
 def verificar(sessao: Any = requests, versao_atual: str = VERSAO) -> Dict[str, Any]:
     """
-    Devolve {"disponivel": bool, "versao", "notas", "pagina", "url", "tamanho",
+    Devolve {"disponivel": bool, "versao", "notas", "url", "tamanho",
     "sha256", "url_sha256"} ou {"erro": mensagem}.
     """
     try:
@@ -119,7 +119,6 @@ def verificar(sessao: Any = requests, versao_atual: str = VERSAO) -> Dict[str, A
         "disponivel": mais_nova(tag, versao_atual),
         "versao": tag.lstrip("v"),
         "notas": (dados.get("body") or "").strip(),
-        "pagina": dados.get("html_url", ""),
         "url": "", "tamanho": 0, "sha256": "", "url_sha256": "",
     }
     for anexo in dados.get("assets") or []:
@@ -196,7 +195,8 @@ def baixar(
     except (requests.RequestException, OSError) as e:
         _remover(destino)
         logging.error(f"✗ Atualização {versao}: download falhou ({e}).")
-        return {"ok": False, "mensagem": f"O download falhou: {e}"}
+        # O detalhe (que traz a URL do repositório) fica só no log.
+        return {"ok": False, "mensagem": "O download falhou. Verifique a internet e o espaço em disco e tente de novo."}
 
     if calc.hexdigest() != esperado:
         _remover(destino)

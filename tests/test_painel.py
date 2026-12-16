@@ -938,6 +938,15 @@ class TestAtualizacao(ComPastas):
         self.assertFalse(os.path.exists(exe + ".novo"))
         self.assertEqual(ler(exe, binario=True), b"exe antigo")
 
+    def test_falha_no_download_nao_mostra_o_endereco(self):
+        url = f"https://github.com/{atualizacao.REPOSITORIO}/releases/download/v7.3.0/leitor.exe"
+        sessao = self.sessao(self.release())
+        info = dict(atualizacao.verificar(sessao, "7.2.0"), url=url)
+        sessao = SessaoFalsa({url: atualizacao.requests.ConnectionError(f"falhou em {url}")})
+        r = atualizacao.baixar(info, os.path.join(self.pasta, "leitor.exe"), sessao=sessao)
+        self.assertFalse(r["ok"])
+        self.assertNotIn("github", r["mensagem"].lower())
+
     def test_sem_sha_publicado_nao_baixa(self):
         sessao = self.sessao(self.release(digest=""))
         info = atualizacao.verificar(sessao, "7.2.0")
@@ -1306,7 +1315,7 @@ class TestJanelaQt(ComPastas):
         d = self.janela.dialogo_versao
         self.assertIsInstance(d, janela_versao.DialogoVersao)
         self.addCleanup(d.close)
-        resposta = {"disponivel": True, "versao": "9.0.0", "notas": "- nova", "pagina": "https://x",
+        resposta = {"disponivel": True, "versao": "9.0.0", "notas": "- nova",
                     "url": "https://x/leitor.exe", "sha256": "a" * 64}
         with mock.patch.object(janela_versao.atualizacao, "verificar", return_value=resposta), \
                 mock.patch.object(janela_versao.atualizacao, "pode_atualizar_sozinho", return_value=True):
@@ -1314,6 +1323,13 @@ class TestJanelaQt(ComPastas):
             self.esperar(lambda: d.bt_verificar.isEnabled())
         self.assertIn("9.0.0", d.situacao.text())
         self.assertFalse(d.bt_baixar.isHidden())
+        # O endereço do repositório não aparece em nenhum texto da tela.
+        from PySide6.QtWidgets import QLabel, QPushButton, QTextBrowser
+        visiveis = [w.text() for w in d.findChildren(QLabel) + d.findChildren(QPushButton)]
+        visiveis += [w.toHtml() for w in d.findChildren(QTextBrowser)]
+        for texto in visiveis:
+            self.assertNotIn("github.com", texto.lower())
+            self.assertNotIn(atualizacao.REPOSITORIO.split("/")[0], texto)
 
     def test_nenhuma_janela_solta_pisca(self):
         # Widget sem pai que recebe show() vira janela própria por um instante

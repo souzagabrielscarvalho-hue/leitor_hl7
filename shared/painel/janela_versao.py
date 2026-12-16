@@ -1,7 +1,7 @@
 """
 "Sobre esta versão" e atualização: o diálogo aberto pelo menu da versão na
 barra inferior. A lógica (GitHub, download, SHA-256, troca do .exe) fica em
-atualizacao.py; aqui só a interface.
+atualizacao.py; aqui só a interface, que não mostra o endereço do repositório.
 """
 
 import logging
@@ -9,8 +9,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Dict, Optional
 
-from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QTextBrowser, QVBoxLayout, QWidget,
 )
@@ -61,11 +60,6 @@ class DialogoVersao(QDialog):
         nome.setObjectName("CabecaNome")
         topo.addWidget(nome)
         topo.addStretch(1)
-        repo = QLabel(f"<a style='color:{c['destaque']}' href='https://github.com/{atualizacao.REPOSITORIO}/releases'>"
-                      f"github.com/{atualizacao.REPOSITORIO}</a>")
-        repo.setObjectName("Ajuda")
-        repo.setOpenExternalLinks(True)
-        topo.addWidget(repo)
         lay.addLayout(topo)
 
         lay.addWidget(self._titulo("Nesta versão"))
@@ -92,10 +86,6 @@ class DialogoVersao(QDialog):
         lay.addWidget(self.barra)
 
         botoes = QHBoxLayout()
-        self.bt_pagina = QPushButton("Abrir página da release")
-        self.bt_pagina.clicked.connect(self._abrir_pagina)
-        self.bt_pagina.hide()
-        botoes.addWidget(self.bt_pagina)
         botoes.addStretch(1)
         self.bt_verificar = QPushButton(tema.icone("atualizar", c["texto"], 14), "Verificar atualização")
         self.bt_baixar = QPushButton(tema.icone("salvar", c["destaque_texto"], 14), "Baixar e instalar")
@@ -125,7 +115,7 @@ class DialogoVersao(QDialog):
         self.bt_verificar.setEnabled(False)
         self.bt_baixar.hide()
         self.texto_nova.hide()
-        self.situacao.setText("Consultando o GitHub…")
+        self.situacao.setText("Procurando versão nova…")
         self.ponte.executar(atualizacao.verificar, self._verificado)
 
     def _verificado(self, info: Dict[str, Any]) -> None:
@@ -136,7 +126,7 @@ class DialogoVersao(QDialog):
             self.situacao.setText(f"<span style='color:{c['erro']}'>✗ {info.get('erro') or info.get('mensagem')}</span>")
             return
         if info.get("sem_release"):
-            self.situacao.setText("Nenhuma versão publicada ainda no repositório.")
+            self.situacao.setText("Nenhuma versão publicada ainda.")
             return
         if not info["disponivel"]:
             self.situacao.setText(f"<span style='color:{c['ok']}'>✓</span> Você está na versão mais recente "
@@ -146,12 +136,11 @@ class DialogoVersao(QDialog):
                               f"(instalada: {VERSAO}).")
         self.texto_nova.setMarkdown(info.get("notas") or "Sem notas na release.")
         self.texto_nova.show()
-        self.bt_pagina.setVisible(bool(info.get("pagina")))
         if info.get("erro_anexo"):
             self.situacao.setText(self.situacao.text() + f"<br><span style='color:{c['erro']}'>✗ {info['erro_anexo']}</span>")
         elif not atualizacao.pode_atualizar_sozinho():
             self.situacao.setText(self.situacao.text() + "<br>Executando pelo código-fonte: a troca automática só "
-                                  "funciona no leitor.exe. Use a página da release.")
+                                  "funciona no leitor.exe.")
         else:
             self.bt_baixar.show()
 
@@ -205,7 +194,3 @@ class DialogoVersao(QDialog):
     def _reiniciar(self) -> None:
         if self.ao_reiniciar:
             self.ao_reiniciar()
-
-    def _abrir_pagina(self) -> None:
-        if self.info.get("pagina"):
-            QDesktopServices.openUrl(QUrl(self.info["pagina"]))
