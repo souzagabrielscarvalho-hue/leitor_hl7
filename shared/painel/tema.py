@@ -59,6 +59,8 @@ CAMINHOS = {
     "pasta": ["M2.5 4h4l1.3 1.5h5.7v7h-11z"],
     "verificar": ["M7 12.5a5.5 5.5 0 1 1 0-11 5.5 5.5 0 0 1 0 11z", "M11 11l3 3"],
     "atualizar": ["M13 8a5 5 0 1 1-1.46-3.54", "M13 2.8v2.9h-2.9"],
+    "abrir": ["M6 3.5 10.5 8 6 12.5"],
+    "fechar": ["M3.5 6 8 10.5 12.5 6"],
     "mais": ["M8 3.5v9", "M3.5 8h9"],
     "remover": ["M3 4.5h10", "M6.5 4.5V3h3v1.5", "M4.5 4.5l.7 8.5h5.6l.7-8.5"],
     "cadeado": ["M4 7.5h8v6H4z", "M5.5 7.5V5.5a2.5 2.5 0 0 1 5 0v2", "M8 10v1.2"],
@@ -224,9 +226,21 @@ QTabBar::tab:selected {{ color: {c['texto']}; border-bottom: 2px solid {c['desta
 #SecaoTitulo {{ background: {c['painel2']}; border-bottom: 1px solid {c['linha']}; color: {c['destaque']};
                 font-size: 8pt; font-weight: 600; letter-spacing: 1px; padding: 0 12px; min-height: 28px; max-height: 28px;
                 border-top-left-radius: 3px; border-top-right-radius: 3px; }}
+QPushButton#SecaoBotao {{ background: {c['painel2']}; border: none; border-radius: 3px; color: {c['texto2']};
+    font-weight: 600; padding: 4px 12px; text-align: left; }}
+QPushButton#SecaoBotao:hover {{ background: {c['painel3']}; color: {c['texto']}; }}
+QPushButton#SecaoBotao:focus {{ color: {c['destaque']}; }}
+#Quadro {{ background: {c['painel']}; border: 1px solid {c['linha']}; border-left: 5px solid {c['linha_forte']}; border-radius: 4px; }}
+#Quadro[estado="ok"] {{ background: {c['ok_fundo']}; border-left-color: {c['ok']}; }}
+#Quadro[estado="aviso"] {{ background: {c['aviso_fundo']}; border-left-color: {c['aviso']}; }}
+#Quadro[estado="erro"] {{ background: {c['erro_fundo']}; border-left-color: {c['erro']}; }}
+#QuadroTitulo {{ font-size: 14pt; font-weight: 600; color: {c['texto']}; }}
+#QuadroAjuda {{ font-size: 10pt; color: {c['texto2']}; }}
+#Passo {{ color: {c['texto3']}; font-weight: 500; }}
+#Passo[estado="atual"] {{ color: {c['destaque']}; font-weight: 700; }}
+#Passo[estado="feito"] {{ color: {c['ok']}; }}
 #Rotulo {{ background: {c['painel2']}; border-right: 1px solid {c['linha']}; border-bottom: 1px solid {c['linha']}; padding: 7px 12px; }}
 #RotuloNome {{ color: {c['texto']}; font-weight: 500; }}
-#RotuloChave {{ font-family: {MONO}; font-size: 8pt; color: {c['texto3']}; }}
 #Valor {{ border-bottom: 1px solid {c['linha']}; padding: 7px 12px; }}
 #Ajuda {{ font-size: 8.5pt; color: {c['texto3']}; }}
 #Erro {{ font-size: 8.5pt; color: {c['erro']}; }}

@@ -505,14 +505,41 @@ class TestAcesso(ComPastas):
         self.assertFalse(acesso.conferir("abc-123-xyz", "lixo"))
         self.assertNotIn("abc-123-xyz", h)
 
-    def test_hash_embutido_nunca_e_senha_em_texto(self):
-        # Repositório público: só o hash PBKDF2 pode estar no código.
-        h = acesso.HASH_SENHA_MESTRA
-        if h:
-            partes = h.split("$")
-            self.assertEqual(partes[0], acesso.ALGORITMO)
-            self.assertGreaterEqual(int(partes[1]), 600_000)
-            self.assertEqual(len(partes[3]), 64)
+    def test_hash_vem_da_variavel_e_nunca_fica_no_codigo(self):
+        import re
+        # Repositório público: nem o hash fica no código.
+        self.assertIsNone(re.search(r"pbkdf2_sha256\$\d+\$[0-9a-f]{16,}", ler(acesso.__file__)))
+        with mock.patch.dict(os.environ, {acesso.VARIAVEL_HASH: HASH_TESTE}):
+            self.assertTrue(acesso.Sessao().entrar(SENHA_TESTE)["ok"])
+        # Senha em texto na variável não vale: só o hash.
+        with mock.patch.dict(os.environ, {acesso.VARIAVEL_HASH: SENHA_TESTE}):
+            self.assertFalse(acesso.Sessao().definida)
+        with mock.patch.dict(os.environ):
+            os.environ.pop(acesso.VARIAVEL_HASH, None)
+            self.assertFalse(acesso.Sessao().definida)
+
+    def test_exe_usa_so_o_hash_embutido(self):
+        # A variável do Windows não pode trocar a senha do .exe.
+        outro = acesso.gerar_hash("senha-do-operador", iteracoes=1000)
+        with mock.patch.object(sys, "frozen", True, create=True), \
+                mock.patch.object(sys, "_MEIPASS", self.pasta, create=True), \
+                mock.patch.dict(os.environ, {acesso.VARIAVEL_HASH: outro}):
+            self.assertFalse(acesso.Sessao().definida)
+            with open(os.path.join(self.pasta, acesso.ARQUIVO_HASH), "w", encoding="utf-8") as f:
+                f.write(HASH_TESTE)
+            self.assertFalse(acesso.Sessao().entrar("senha-do-operador")["ok"])
+            self.assertTrue(acesso.Sessao().entrar(SENHA_TESTE)["ok"])
+
+    def test_build_embute_o_hash_ou_para(self):
+        import spec_comum
+        with mock.patch.dict(os.environ, {acesso.VARIAVEL_HASH: HASH_TESTE}):
+            [(caminho, destino)] = spec_comum.dados_senha()
+            self.addCleanup(shutil.rmtree, os.path.dirname(caminho), True)
+            self.assertEqual((ler(caminho), destino), (HASH_TESTE, "."))
+            self.assertEqual(os.path.basename(caminho), acesso.ARQUIVO_HASH)
+        with mock.patch.dict(os.environ, {acesso.VARIAVEL_HASH: "", "LEITOR_SEM_SENHA": ""}):
+            with self.assertRaises(SystemExit):
+                spec_comum.dados_senha()
 
     def test_nucleo_recusa_alterar_sem_admin(self):
         r = self.painel.adicionar("ca150", self.pasta, valores_ca150())
@@ -554,15 +581,6 @@ class TestAcesso(ComPastas):
         self.assertFalse(painel.entrar("qualquer")["ok"])
         self.assertFalse(painel.estado()["senha_definida"])
 
-    def test_gravar_hash_troca_so_a_linha(self):
-        copia = os.path.join(self.pasta, "acesso.py")
-        shutil.copy(acesso.__file__, copia)
-        acesso._gravar_hash("pbkdf2_sha256$600000$aa$bb", copia)
-        texto = ler(copia)
-        self.assertIn('HASH_SENHA_MESTRA = "pbkdf2_sha256$600000$aa$bb"', texto)
-        import re
-        self.assertEqual(len(re.findall(r"^HASH_SENHA_MESTRA = ", texto, re.M)), 1)
-
     def test_preferencia_de_tema(self):
         self.assertEqual(self.painel.preferencia("tema"), "sistema")
         self.assertFalse(self.painel.definir_preferencia("tema", "roxo"))
@@ -570,6 +588,42 @@ class TestAcesso(ComPastas):
         self.assertEqual(Painel(self.painel.gerenciador, self.pasta).preferencia("tema"), "claro")
         # Sem login: tema não é configuração de equipamento.
         self.assertFalse(self.painel.admin())
+
+
+class TestFrasesDoStatus(unittest.TestCase):
+    """Frase principal da aba Status, sem Qt."""
+
+    def situacao(self, estado, health=None, **extra):
+        from shared.painel import textos
+        m = {"titulo": "CA-150", "estado": estado, "health": health, "conexao": "TCP 5150", "configurada": True,
+             "pronta": True, "motivo": "", "mensagem": "", "pendentes": 0}
+        m.update(extra)
+        return textos.situacao(m)
+
+    def test_estado_e_acao(self):
+        ok = {"port_open": True, "last_webhook_status": 200, "errors_consecutive": 0, "files_sent_today": 42}
+        casos = [
+            (self.situacao("rodando", ok), "ok", ""),
+            (self.situacao("rodando", dict(ok, port_open=False)), "erro", ""),
+            (self.situacao("rodando", dict(ok, errors_consecutive=2)), "erro", "log"),
+            (self.situacao("rodando", dict(ok, last_webhook_status=500)), "erro", "log"),
+            (self.situacao("rodando", ok, pendentes=3), "aviso", ""),
+            (self.situacao("iniciando"), "aviso", ""),
+            (self.situacao("sem_resposta"), "erro", "reiniciar"),
+            (self.situacao("parada"), "erro", "iniciar"),
+            (self.situacao("parada", pronta=False, motivo="Falta X."), "erro", "configurar"),
+            (self.situacao("parada", configurada=False, pronta=False), "aviso", "configurar"),
+        ]
+        for s, estado, acao in casos:
+            self.assertEqual((s["estado"], s["acao"]), (estado, acao), s)
+            self.assertEqual(bool(s["acao"]), bool(s["botao"]), s)
+
+    def test_orienta_conforme_a_conexao(self):
+        fora = {"port_open": False}
+        self.assertIn("5150", self.situacao("rodando", fora)["ajuda"])
+        self.assertIn("COM3", self.situacao("rodando", fora, conexao="COM3 · 9600 baud")["ajuda"])
+        self.assertIn("1 resultado enviado ", self.situacao("rodando", {"port_open": True, "files_sent_today": 1})["ajuda"])
+        self.assertIn("caiu", self.situacao("parada", mensagem="A conexão caiu.")["ajuda"])
 
 
 class RegistroFalso:
@@ -1018,7 +1072,12 @@ class TestJanelaQt(ComPastas):
         pagina = self.janela.pagina_adicionar
         pagina.modelo.setCurrentIndex(pagina.modelo.findData("ca150"))
         form = pagina.form
+        self.assertEqual(pagina.passos.currentIndex(), 0)
+        pagina.bt_continuar.click()
+        self.assertEqual(pagina.passos.currentIndex(), 1)
         self.assertEqual(form.maquina_id, "ca150")
+        # A credencial veio vazia: fica à vista, fora do Avançado.
+        self.assertIn("franchise_credential_id", form.essenciais)
         self.assertTrue(form.modo_adicionar and not form.existente)
         # Modo TCP: campos da serial escondidos.
         self.assertTrue(form.editores["com_port"]["widgets"][1].isHidden())
@@ -1032,6 +1091,11 @@ class TestJanelaQt(ComPastas):
         form.editores["franchise_credential_id"]["editor"].setText(UUID_TESTE)
         form.salvar()
         self.esperar(lambda: "ca150" in self.janela.itens)
+        # Passo 3: a lista já foi refeita e a página continua nele.
+        self.assertIs(self.janela.paginas.currentWidget(), pagina)
+        self.assertEqual(pagina.passos.currentIndex(), 2)
+        pagina.ck_iniciar.setChecked(False)
+        pagina.bt_concluir.click()
         self.assertTrue(os.path.exists(config.caminho_config("ca150", self.pasta)))
         self.esperar(lambda: self.janela.pagina_maquina.m.get("id") == "ca150")
         self.assertIs(self.janela.paginas.currentWidget(), self.janela.pagina_maquina)
@@ -1094,8 +1158,84 @@ class TestJanelaQt(ComPastas):
         self.assertEqual(form.valores()["com_port"], "COM8")
         form.salvar()
         self.esperar(lambda: "pkl" in self.janela.itens)
+        self.assertEqual(pagina.nova, "pkl")
         self.assertEqual(ler(caminho), antes)
         self.assertEqual(self.painel.pasta_de("pkl"), outra)
+
+    def test_concluir_inicia_a_maquina_ou_mostra_o_motivo(self):
+        pagina = self.janela.pagina_adicionar
+        pagina._gravada("ca150")
+        with mock.patch.object(self.painel, "iniciar", return_value={"ok": False, "mensagem": "Porta ocupada."}):
+            pagina.bt_concluir.click()
+            self.esperar(lambda: not pagina.retorno.isHidden())
+        self.assertIn("Porta ocupada", pagina.retorno.texto.text())
+        self.assertFalse(pagina.ck_iniciar.isChecked())
+        self.assertIs(self.janela.paginas.currentWidget(), pagina)
+
+    def test_adicionar_pede_a_senha_na_entrada(self):
+        self.janela.sair_admin()
+        pagina = self.janela.pagina_adicionar
+        with mock.patch.object(self.janela, "entrar", return_value=False) as entrar:
+            self.janela._nav_clicado(self.janela.itens["__adicionar__"])
+            entrar.assert_called_once()
+            pagina.bt_continuar.click()
+        self.assertEqual(pagina.passos.currentIndex(), 0)  # sem a senha, não avança
+
+    def test_avancado_fechado_e_abre_com_erro(self):
+        self.adicionar("ca150")
+        self.janela.selecionar_maquina("ca150")
+        form = self.janela.pagina_maquina.form
+        self.assertEqual(form.essenciais, {"modo", "com_port", "baud_rate", "tcp_port"})
+        self.assertFalse(form.avancado.aberto)
+        form.editores["webhook_url"]["editor"].setText("errado")
+        form.salvar()
+        self.esperar(lambda: form.avancado.aberto)
+        self.assertFalse(form.editores["webhook_url"]["erro"].isHidden())
+
+    def test_salvar_com_a_maquina_rodando_oferece_reiniciar(self):
+        self.adicionar("ca150")
+        self.janela.selecionar_maquina("ca150")
+        pagina = self.janela.pagina_maquina
+        with mock.patch.object(self.painel, "salvar_config", return_value={"ok": True, "erros": {}, "rodando": True}), \
+                mock.patch.object(self.painel, "reiniciar", return_value={"ok": True}) as reiniciar:
+            pagina.form.salvar()
+            self.esperar(lambda: not pagina.form.retorno.isHidden())
+            pagina.form.retorno.botao.click()
+            self.esperar(lambda: reiniciar.called and not pagina.ocupado)
+        reiniciar.assert_called_once_with("ca150")
+
+    def test_cabecalho_e_frase_seguem_o_estado(self):
+        self.adicionar("ca150")
+        self.janela.selecionar_maquina("ca150")
+        pagina = self.janela.pagina_maquina
+        self.assertFalse(pagina.bt_iniciar.isHidden())
+        self.assertTrue(pagina.bt_reiniciar.isHidden())
+        self.assertFalse(pagina.ac_parar.isEnabled())
+        self.assertEqual(pagina.q_acao, "iniciar")
+        pagina.definir(dict(pagina.m, estado="rodando", health={"port_open": False}))
+        self.assertTrue(pagina.bt_iniciar.isHidden())
+        self.assertFalse(pagina.bt_reiniciar.isHidden())
+        self.assertTrue(pagina.ac_parar.isEnabled())
+        self.assertFalse(pagina.ac_remover.isEnabled())
+        self.assertIn("não está conectada", pagina.q_titulo.text())
+
+    def test_enviar_teste_so_com_confirmacao(self):
+        from shared.painel.janela import DialogoPing
+        self.adicionar("ca150")
+        d = DialogoPing(self.janela, self.painel, self.janela.ponte, self.janela.c, "ca150")
+        self.addCleanup(d.deleteLater)
+        self.assertFalse(d.envio.aberto)
+        d.etiqueta.setText("123")
+        d.item.setText("GLU")
+        with mock.patch.object(self.painel, "ping", return_value={"ok": True}) as ping:
+            with mock.patch.object(d, "_confirmar_envio", return_value=False):
+                d.enviar()
+            self.assertTrue(d.bt_enviar.isEnabled())
+            ping.assert_not_called()
+            with mock.patch.object(d, "_confirmar_envio", return_value=True):
+                d.enviar()
+            self.esperar(lambda: d.bt_enviar.isEnabled())
+            ping.assert_called_once()
 
     def test_remover_pela_janela(self):
         self.adicionar("ca150")
@@ -1196,7 +1336,7 @@ class TestJanelaQt(ComPastas):
 
         # Remover pede a senha; cancelado, nada acontece.
         with mock.patch.object(self.janela, "entrar", return_value=False) as entrar:
-            self.janela.pagina_maquina.bt_remover.click()
+            self.janela.pagina_maquina.ac_remover.trigger()
         entrar.assert_called_once()
         self.assertIn("ca150", self.painel.adicionadas())
 

@@ -28,7 +28,8 @@ from PySide6.QtWidgets import (
 )
 
 from shared import maquinas
-from shared.painel import tema
+from shared.painel import tema, textos
+from shared.painel.config import CHAVES_ESSENCIAIS
 from shared.painel.nucleo import Painel
 
 INTERVALO_ESTADO_MS = 3000
@@ -258,6 +259,58 @@ class Secao(QFrame):
         lay.addWidget(t)
         self.corpo = QWidget()
         lay.addWidget(self.corpo)
+
+
+class Recolhivel(QFrame):
+    """Seção fechada por padrão: o título abre e fecha o conteúdo (detalhes técnicos, Avançado)."""
+
+    alternado = Signal(bool)
+
+    def __init__(self, titulo: str, c: Dict[str, str]) -> None:
+        super().__init__()
+        self.c = c
+        self.setObjectName("Secao")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.bt = QPushButton(titulo)
+        self.bt.setObjectName("SecaoBotao")
+        self.bt.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.bt.setAutoDefault(False)
+        self.bt.clicked.connect(lambda: self.abrir(not self.aberto))
+        self.corpo = QWidget()
+        lay.addWidget(self.bt)
+        lay.addWidget(self.corpo)
+        self.aberto = False
+        self.corpo.hide()
+        self._icone()
+
+    def _icone(self) -> None:
+        self.bt.setIcon(tema.icone("fechar" if self.aberto else "abrir", self.c["texto2"], 14))
+
+    def abrir(self, aberto: bool = True) -> None:
+        if aberto == self.aberto:
+            return
+        self.aberto = aberto
+        self.corpo.setVisible(aberto)
+        self._icone()
+        self.alternado.emit(aberto)
+
+
+def linha_detalhe(grade: QGridLayout, linha: int, titulo: str, widget: QWidget) -> None:
+    """Uma linha "rótulo | valor" nas grades do painel."""
+    r = QFrame()
+    r.setObjectName("Rotulo")
+    rl = QVBoxLayout(r)
+    rl.setContentsMargins(12, 4, 12, 4)
+    rl.addWidget(rotulo(titulo, "RotuloNome"))
+    v = QFrame()
+    v.setObjectName("Valor")
+    vl = QVBoxLayout(v)
+    vl.setContentsMargins(12, 4, 12, 4)
+    vl.addWidget(widget)
+    grade.addWidget(r, linha, 0)
+    grade.addWidget(v, linha, 1)
 
 
 class Leitura(QFrame):
@@ -513,6 +566,8 @@ class FormConfig(QWidget):
 
     salvo = Signal()
     adicionado = Signal(str)
+    reiniciar = Signal()
+    voltar = Signal()
 
     def __init__(self, painel: Painel, ponte: Ponte, c: Dict[str, str], adicionar: bool = False) -> None:
         super().__init__()
@@ -529,6 +584,8 @@ class FormConfig(QWidget):
         self.original: Dict[str, Any] = {}
         self.editores: Dict[str, Dict[str, Any]] = {}
         self.portas: List[Dict[str, Any]] = []
+        self.avancado: Optional[Recolhivel] = None
+        self.essenciais = set(CHAVES_ESSENCIAIS)
 
         externo = QVBoxLayout(self)
         externo.setContentsMargins(0, 0, 0, 0)
@@ -550,8 +607,6 @@ class FormConfig(QWidget):
         self.secoes = QVBoxLayout()
         self.secoes.setSpacing(12)
         self.lay.addLayout(self.secoes)
-        self.retorno = Faixa(c)
-        self.lay.addWidget(self.retorno)
         self.lay.addStretch(1)
 
         # Barra de ações fixa embaixo
@@ -573,14 +628,22 @@ class FormConfig(QWidget):
         if adicionar:
             self.bt_descartar.hide()
             self.bt_salvar.setIcon(tema.icone("mais", c["destaque_texto"]))
+            bt_voltar = QPushButton("Voltar")
+            bt_voltar.clicked.connect(self.voltar.emit)
         bl.addWidget(pasta)
         bl.addWidget(self.arquivo, 1)
         bl.addWidget(self.alterado)
+        if adicionar:
+            bl.addWidget(bt_voltar)
         bl.addWidget(self.bt_descartar)
         bl.addWidget(self.bt_salvar)
         barra_area = QWidget()
         bal = QVBoxLayout(barra_area)
-        bal.setContentsMargins(18, 0, 18, 14)
+        bal.setContentsMargins(18, 6, 18, 14)
+        bal.setSpacing(8)
+        # Fora da rolagem: o resultado do salvar aparece sempre, junto do botão.
+        self.retorno = Faixa(c)
+        bal.addWidget(self.retorno)
         bal.addWidget(barra)
         externo.addWidget(barra_area)
 
@@ -602,6 +665,7 @@ class FormConfig(QWidget):
                 w.setParent(None)
                 w.deleteLater()
         self.editores = {}
+        self.avancado = None
 
     def carregar(self) -> None:
         self.retorno.hide()
@@ -617,31 +681,39 @@ class FormConfig(QWidget):
         if dados.get("erro_leitura"):
             self.aviso.mostrar("erro", f"O config atual não pôde ser lido: {dados['erro_leitura']}")
         elif self.modo_adicionar and dados["existe"]:
-            self.aviso.mostrar("", f"Já existe <b>config_{self.maquina_id}.json</b> nesta pasta. Ele será usado como "
-                                   "está, sem nenhuma alteração; os valores abaixo são os dele.")
+            self.aviso.mostrar("", "Esta máquina já tem um arquivo de configuração nesta pasta. Ele será usado como está, "
+                                   "sem nenhuma alteração; os valores abaixo são os dele.")
         elif self.modo_adicionar:
-            self.aviso.mostrar("", "Não há config desta máquina nesta pasta. Preencha os parâmetros: o arquivo será "
-                                   "criado ao adicionar.")
+            self.aviso.mostrar("", "Informe como a máquina está ligada a este computador. O resto já vem preenchido.")
         elif not dados["existe"]:
             self.aviso.mostrar("aviso", "Equipamento sem configuração neste computador. Revise os parâmetros e salve para criar o arquivo.")
         else:
             self.aviso.hide()
 
-        grupos = [("maquina", "Conexão com o equipamento"), ("apoio", "Integração com o lab-apoio"),
-                  ("exames", "Códigos de exame")]
-        for grupo, titulo in grupos:
-            campos = [c for c in dados["campos"] if c["grupo"] == grupo]
-            if not campos:
-                continue
-            secao = Secao(titulo)
-            grade = QGridLayout(secao.corpo)
-            grade.setContentsMargins(0, 0, 0, 0)
-            grade.setSpacing(0)
-            grade.setColumnMinimumWidth(0, 240)
-            grade.setColumnStretch(1, 1)
-            for linha, campo in enumerate(campos):
-                self._linha(grade, linha, campo, dados["valores"].get(campo["chave"]))
-            self.secoes.addWidget(secao)
+        # À vista só o que se ajusta no dia a dia. Ao adicionar, também o que identifica a unidade e veio vazio.
+        self.essenciais = set(CHAVES_ESSENCIAIS)
+        if self.modo_adicionar:
+            self.essenciais |= {c for c in ("franchise_credential_id", "pkl_machine_id")
+                                if not dados["valores"].get(c)}
+        secao = Secao("Conexão com o equipamento")
+        self._grade(secao.corpo, [c for c in dados["campos"] if c["chave"] in self.essenciais], dados["valores"])
+        self.secoes.addWidget(secao)
+
+        avancados = [c for c in dados["campos"] if c["chave"] not in self.essenciais]
+        if avancados:
+            self.avancado = Recolhivel("Avançado", self.c)
+            al = QVBoxLayout(self.avancado.corpo)
+            al.setContentsMargins(0, 0, 0, 0)
+            al.setSpacing(0)
+            for grupo, titulo in (("maquina", "Equipamento"), ("apoio", "Envio ao Vida Exame"),
+                                  ("exames", "Códigos de exame")):
+                campos = [c for c in avancados if c["grupo"] == grupo]
+                if not campos:
+                    continue
+                parte = Secao(titulo)
+                self._grade(parte.corpo, campos, dados["valores"])
+                al.addWidget(parte)
+            self.secoes.addWidget(self.avancado)
 
         self.arquivo.definir(dados["caminho"], dados["caminho"])
         self._aplicar_modo()
@@ -654,6 +726,15 @@ class FormConfig(QWidget):
             self.bt_salvar.setText("Adicionar usando este arquivo" if self.existente else "Adicionar equipamento")
             self.alterado.hide()
         self._aplicar_acesso()
+
+    def _grade(self, corpo: QWidget, campos: List[Dict[str, Any]], valores: Dict[str, Any]) -> None:
+        grade = QGridLayout(corpo)
+        grade.setContentsMargins(0, 0, 0, 0)
+        grade.setSpacing(0)
+        grade.setColumnMinimumWidth(0, 240)
+        grade.setColumnStretch(1, 1)
+        for linha, campo in enumerate(campos):
+            self._linha(grade, linha, campo, valores.get(campo["chave"]))
 
     # ── acesso ──────────────────────────────────────────────
 
@@ -686,7 +767,7 @@ class FormConfig(QWidget):
         rl.setSpacing(0)
         rl.addStretch(1)
         rl.addWidget(rotulo(campo["rotulo"], "RotuloNome"))
-        rl.addWidget(rotulo(chave, "RotuloChave"))
+        rot.setToolTip(f"No arquivo de configuração: {chave}")  # para o suporte
         rl.addStretch(1)
 
         val = QFrame()
@@ -833,6 +914,9 @@ class FormConfig(QWidget):
             e["erro"].setText(f"⚠ {msg}" if msg else "")
             e["erro"].setVisible(bool(msg))
             e["ajuda"].setVisible(not msg and bool(e["campo"].get("ajuda")))
+        # Erro num campo escondido: abre o Avançado para ele aparecer.
+        if self.avancado and any(chave not in self.essenciais for chave in erros if chave in self.editores):
+            self.avancado.abrir()
 
     def salvar(self) -> None:
         valores = self.valores()
@@ -848,8 +932,11 @@ class FormConfig(QWidget):
                 self.original = valores
                 self._atualizar_alterado()
                 self.aviso.hide()
-                extra = " A máquina está em execução: reinicie para aplicar." if r.get("rodando") else ""
-                self.retorno.mostrar("ok", "Configuração salva." + extra)
+                if r.get("rodando"):
+                    self.retorno.mostrar("aviso", "Configuração salva. Ela só vale depois de reiniciar a máquina.",
+                                         "Reiniciar agora", self._pedir_reinicio)
+                else:
+                    self.retorno.mostrar("ok", "Configuração salva.")
                 self.salvo.emit()
             else:
                 if r.get("login"):
@@ -860,6 +947,10 @@ class FormConfig(QWidget):
             self._adicionar(valores)
             return
         self.ponte.executar(lambda: self.painel.salvar_config(self.maquina_id, valores), pronto)
+
+    def _pedir_reinicio(self) -> None:
+        self.retorno.hide()
+        self.reiniciar.emit()
 
     def _adicionar(self, valores: Dict[str, Any]) -> None:
         mid, pasta = self.maquina_id, self.pasta
@@ -886,14 +977,18 @@ class FormConfig(QWidget):
 # ═══════════════════════════════════════════════════════════
 
 class PaginaAdicionar(QWidget):
-    """Escolhe o modelo e a pasta do config; depois o formulário (ou o config que já existe)."""
+    """Três passos: 1. modelo; 2. conexão (ou o config que já existe); 3. testar e concluir."""
 
-    adicionado = Signal(str)
+    PASSOS = ("Modelo", "Conexão", "Testar e concluir")
+    gravada = Signal(str)     # já está na lista; a página segue no passo 3
+    adicionado = Signal(str)  # concluída: abrir a página da máquina
 
     def __init__(self, painel: Painel, ponte: Ponte, c: Dict[str, str]) -> None:
         super().__init__()
         self.painel, self.ponte, self.c = painel, ponte, c
+        self.exigir_admin: Callable[[Callable[[], None]], None] = lambda acao: acao()
         self.disponiveis: List[Dict[str, Any]] = []
+        self.nova = ""  # máquina gravada no passo 2
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -902,71 +997,148 @@ class PaginaAdicionar(QWidget):
         cabeca.setObjectName("Cabeca")
         cl = QVBoxLayout(cabeca)
         cl.setContentsMargins(18, 12, 18, 12)
-        cl.setSpacing(3)
+        cl.setSpacing(5)
         cl.addWidget(rotulo("Adicionar equipamento", "CabecaNome"))
-        cl.addWidget(rotulo("Escolha o modelo, a pasta onde fica o arquivo de configuração e os parâmetros.", "CabecaInfo"))
+        trilha = QHBoxLayout()
+        trilha.setSpacing(18)
+        self.rotulos_passo = [rotulo(f"{i}. {nome}", "Passo") for i, nome in enumerate(self.PASSOS, 1)]
+        for r in self.rotulos_passo:
+            trilha.addWidget(r)
+        trilha.addStretch(1)
+        cl.addLayout(trilha)
         lay.addWidget(cabeca)
 
-        escolha = QWidget()
-        escolha.setObjectName("Fundo")
-        el = QVBoxLayout(escolha)
-        el.setContentsMargins(18, 14, 18, 0)
-        el.setSpacing(12)
-        secao = Secao("Modelo e pasta")
-        grade = QGridLayout(secao.corpo)
-        grade.setContentsMargins(0, 0, 0, 0)
-        grade.setSpacing(0)
-        grade.setColumnMinimumWidth(0, 240)
-        grade.setColumnStretch(1, 1)
+        self.passos = QStackedWidget()
+        lay.addWidget(self.passos, 1)
+        self.passos.addWidget(self._passo_modelo())
+        self.form = FormConfig(painel, ponte, c, adicionar=True)
+        self.form.voltar.connect(lambda: self._ir(0))
+        self.form.adicionado.connect(self._gravada)
+        self.passos.addWidget(self.form)
+        self.passos.addWidget(self._passo_concluir())
+        self._ir(0)
 
+    def _pagina(self) -> tuple:
+        pagina = QWidget()
+        pagina.setObjectName("Fundo")
+        lay = QVBoxLayout(pagina)
+        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setSpacing(12)
+        return pagina, lay
+
+    def _passo_modelo(self) -> QWidget:
+        c = self.c
+        pagina, el = self._pagina()
+        secao = Secao("Qual é a máquina?")
+        sl = QVBoxLayout(secao.corpo)
+        sl.setContentsMargins(14, 12, 14, 12)
+        sl.setSpacing(6)
         self.modelo = tema.combo()
         self.modelo.setMinimumWidth(360)
         self.modelo.currentIndexChanged.connect(self._mudou)
         self.descricao = rotulo(nome="Ajuda")
         self.descricao.setWordWrap(True)
-        self._linha_grade(grade, 0, "Modelo", "", [self.modelo, self.descricao])
+        sl.addWidget(self.modelo)
+        sl.addWidget(self.descricao)
+        el.addWidget(secao)
 
-        caixa = QWidget()
-        hl = QHBoxLayout(caixa)
-        hl.setContentsMargins(0, 0, 0, 0)
+        self.avancado = Recolhivel("Avançado", c)
+        al = QVBoxLayout(self.avancado.corpo)
+        al.setContentsMargins(14, 10, 14, 12)
+        al.setSpacing(6)
+        al.addWidget(rotulo("Pasta do arquivo de configuração", "RotuloNome"))
+        hl = QHBoxLayout()
         hl.setSpacing(6)
-        self.pasta = QLineEdit(painel.pasta_config)
+        self.pasta = QLineEdit(self.painel.pasta_config)
         self.pasta.setProperty("mono", True)
         self.pasta.editingFinished.connect(self._mudou)
         procurar = QPushButton(tema.icone("pasta", c["texto"], 14), "Procurar…")
         procurar.clicked.connect(self._procurar)
         hl.addWidget(self.pasta, 1)
         hl.addWidget(procurar)
-        ajuda = rotulo("Onde fica o config_<modelo>.json. Se já houver um arquivo da máquina nesta pasta, ele é usado "
-                       "como está.", "Ajuda")
+        al.addLayout(hl)
+        ajuda = rotulo("Se já houver um arquivo desta máquina na pasta, ele é usado como está.", "Ajuda")
         ajuda.setWordWrap(True)
-        self._linha_grade(grade, 1, "Pasta do arquivo de configuração", "", [caixa, ajuda])
-        el.addWidget(secao)
+        al.addWidget(ajuda)
+        el.addWidget(self.avancado)
+
         self.vazio = Faixa(c)
         el.addWidget(self.vazio)
-        lay.addWidget(escolha)
+        botoes = QHBoxLayout()
+        botoes.addStretch(1)
+        self.bt_continuar = QPushButton("Continuar")
+        definir_prop(self.bt_continuar, "papel", "primario")
+        self.bt_continuar.clicked.connect(lambda: self.exigir_admin(lambda: self._ir(1)))
+        botoes.addWidget(self.bt_continuar)
+        el.addLayout(botoes)
+        el.addStretch(1)
+        return pagina
 
-        self.form = FormConfig(painel, ponte, c, adicionar=True)
-        self.form.adicionado.connect(self.adicionado.emit)
-        lay.addWidget(self.form, 1)
+    def _passo_concluir(self) -> QWidget:
+        c = self.c
+        pagina, el = self._pagina()
+        quadro = QFrame()
+        quadro.setObjectName("Quadro")
+        quadro.setProperty("estado", "ok")
+        ql = QVBoxLayout(quadro)
+        ql.setContentsMargins(18, 14, 18, 14)
+        ql.setSpacing(4)
+        self.titulo_nova = rotulo(nome="QuadroTitulo")
+        self.titulo_nova.setWordWrap(True)
+        ql.addWidget(self.titulo_nova)
+        texto = rotulo("Teste a conexão com a unidade lendo uma etiqueta. A consulta não grava nada.", "QuadroAjuda")
+        texto.setWordWrap(True)
+        ql.addWidget(texto)
+        el.addWidget(quadro)
+        self.ck_iniciar = QCheckBox("Iniciar a máquina ao concluir")
+        self.ck_iniciar.setChecked(True)
+        el.addWidget(self.ck_iniciar)
+        self.retorno = Faixa(c)
+        el.addWidget(self.retorno)
+        botoes = QHBoxLayout()
+        botoes.addStretch(1)
+        self.bt_testar = QPushButton(tema.icone("ping", c["texto"], 14), "Testar conexão")
+        self.bt_testar.clicked.connect(
+            lambda: DialogoPing(self, self.painel, self.ponte, self.c, self.nova).exec())
+        self.bt_concluir = QPushButton("Concluir")
+        definir_prop(self.bt_concluir, "papel", "primario")
+        self.bt_concluir.clicked.connect(self._concluir)
+        botoes.addWidget(self.bt_testar)
+        botoes.addWidget(self.bt_concluir)
+        el.addLayout(botoes)
+        el.addStretch(1)
+        return pagina
 
-    def _linha_grade(self, grade: QGridLayout, linha: int, titulo: str, chave: str, widgets: List[QWidget]) -> None:
-        rot = QFrame()
-        rot.setObjectName("Rotulo")
-        rl = QVBoxLayout(rot)
-        rl.setContentsMargins(12, 7, 12, 7)
-        rl.addStretch(1)
-        rl.addWidget(rotulo(titulo, "RotuloNome"))
-        rl.addStretch(1)
-        val = QFrame()
-        val.setObjectName("Valor")
-        vl = QVBoxLayout(val)
-        vl.setContentsMargins(12, 7, 12, 7)
-        vl.setSpacing(4)
-        for w in widgets:
-            vl.addWidget(w)
-        grade.addWidget(rot, linha, 0)
-        grade.addWidget(val, linha, 1)
+    def _ir(self, passo: int) -> None:
+        self.passos.setCurrentIndex(passo)
+        for i, r in enumerate(self.rotulos_passo):
+            definir_prop(r, "estado", "atual" if i == passo else ("feito" if i < passo else ""))
+
+    def _gravada(self, mid: str) -> None:
+        self.nova = mid
+        self.titulo_nova.setText(f"{maquinas.obter(mid).titulo} adicionada.")
+        self.retorno.hide()
+        self.ck_iniciar.setChecked(True)
+        self._ir(2)
+        self.gravada.emit(mid)
+
+    def _concluir(self) -> None:
+        mid = self.nova
+        if not self.ck_iniciar.isChecked():
+            self.adicionado.emit(mid)
+            return
+        self.bt_concluir.setEnabled(False)
+
+        def pronto(r: Dict[str, Any]) -> None:
+            self.bt_concluir.setEnabled(True)
+            if r.get("ok"):
+                self.adicionado.emit(mid)
+                return
+            # Fica aqui com o motivo; desmarcado, o próximo "Concluir" só abre a máquina.
+            self.ck_iniciar.setChecked(False)
+            self.retorno.mostrar("erro", f"A máquina foi adicionada, mas não iniciou. {r.get('mensagem', '')}")
+
+        self.ponte.executar(lambda: self.painel.iniciar(mid), pronto)
 
     def definir_disponiveis(self, disponiveis: List[Dict[str, Any]]) -> None:
         """Modelos que ainda não estão na lista (cada modelo uma vez por computador)."""
@@ -985,7 +1157,9 @@ class PaginaAdicionar(QWidget):
         self._mudou()
 
     def preparar(self) -> None:
-        """Ao abrir a página: volta para a pasta padrão e recarrega o formulário."""
+        """Ao abrir a página: volta ao passo 1, à pasta padrão e recarrega o formulário."""
+        self.nova = ""
+        self._ir(0)
         self.pasta.setText(self.painel.pasta_config)
         self._mudou()
 
@@ -998,7 +1172,7 @@ class PaginaAdicionar(QWidget):
     def _mudou(self, *_: Any) -> None:
         mid = self.modelo.currentData()
         tem = bool(mid)
-        self.form.setVisible(tem)
+        self.bt_continuar.setEnabled(tem)
         if not tem:
             self.descricao.setText("")
             self.vazio.mostrar("", "Todos os modelos já estão na lista. Para trocar a pasta de um deles, remova-o da "
@@ -1006,7 +1180,7 @@ class PaginaAdicionar(QWidget):
             return
         self.vazio.hide()
         d = next(x for x in self.disponiveis if x["id"] == mid)
-        self.descricao.setText(f"{d['protocolo']} · {d['sentido']}")
+        self.descricao.setText(f"Setor: {d['tipo']}")
         self.form.definir_maquina(mid, self.pasta.text().strip() or self.painel.pasta_config)
 
 
@@ -1136,7 +1310,6 @@ class PaginaMaquina(QWidget):
         l1.addWidget(self.nome)
         l1.addWidget(self.tag)
         self.info = rotulo(nome="CabecaInfo", selecionavel=True)
-        self.info.setTextFormat(Qt.TextFormat.RichText)
         ident.addLayout(l1)
         ident.addWidget(self.info)
         cl.addLayout(ident, 1)
@@ -1144,28 +1317,34 @@ class PaginaMaquina(QWidget):
         self.bt_iniciar = QPushButton(tema.icone("iniciar", c["destaque_texto"], 14), "Iniciar")
         definir_prop(self.bt_iniciar, "papel", "primario")
         self.bt_reiniciar = QPushButton(tema.icone("reiniciar", c["texto"], 14), "Reiniciar")
-        self.bt_parar = QPushButton(tema.icone("parar", c["erro"], 14), "Parar")
-        definir_prop(self.bt_parar, "papel", "perigo")
-        self.bt_ping = QPushButton(tema.icone("ping", c["texto"], 14), "Ping")
-        self.bt_ping.setToolTip("Testa a conexão com a unidade: consulta uma etiqueta (exames e atributos, sem "
-                                "gravar nada) e, se quiser, envia um exame teste pela rota da máquina.")
-        self.bt_remover = QPushButton(tema.icone("remover", c["texto2"], 14), "")
-        self.bt_remover.setToolTip("Remover da lista (o arquivo de configuração fica na pasta)")
-        self.ck_ao_ligar = QCheckBox("Iniciar ao ligar")
+        self.bt_ping = QPushButton(tema.icone("ping", c["texto"], 14), "Testar conexão")
+        self.bt_ping.setToolTip("Consulta uma etiqueta na unidade, sem gravar nada.")
+        self.bt_mais = QPushButton("⋯")
+        self.bt_mais.setToolTip("Mais ações")
+        self.bt_mais.setAccessibleName("Mais ações")
+        # Ações menos usadas (e as que interrompem a máquina) ficam no menu.
+        self.menu = QMenu(self)
+        self.menu.setToolTipsVisible(True)
+        self.ac_parar = self.menu.addAction(tema.icone("parar", c["erro"], 14), "Parar…")
+        self.menu.addSeparator()
+        self.ck_ao_ligar = self.menu.addAction("Iniciar ao ligar o computador")
+        self.ck_ao_ligar.setCheckable(True)
         self.ck_ao_ligar.setToolTip("Com \"Iniciar com o Windows\" ativo (Configurações), esta máquina inicia sozinha "
                                     "quando o computador liga.")
         self.ck_ao_ligar.toggled.connect(self._ao_ligar_mudou)
-        l1.addSpacing(6)
-        l1.addWidget(self.ck_ao_ligar)
+        self.menu.addSeparator()
+        self.ac_remover = self.menu.addAction(tema.icone("remover", c["texto2"], 14), "Remover da lista…")
         l1.addStretch(1)
-        for b in (self.bt_ping, self.bt_iniciar, self.bt_reiniciar, self.bt_parar, self.bt_remover):
+        for b in (self.bt_ping, self.bt_iniciar, self.bt_reiniciar, self.bt_mais):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             cl.addWidget(b)
-        self.bt_remover.clicked.connect(lambda: self.exigir_admin(self._remover))
+        self.ac_remover.triggered.connect(lambda: self.exigir_admin(self._remover))
+        self.ac_parar.triggered.connect(lambda: self._acao("parar"))
         self.bt_ping.clicked.connect(self._ping)
         self.bt_iniciar.clicked.connect(lambda: self._acao("iniciar"))
         self.bt_reiniciar.clicked.connect(lambda: self._acao("reiniciar"))
-        self.bt_parar.clicked.connect(lambda: self._acao("parar"))
+        self.bt_mais.clicked.connect(
+            lambda: self.menu.popup(self.bt_mais.mapToGlobal(self.bt_mais.rect().bottomLeft())))
         lay.addWidget(cabeca)
 
         # Abas
@@ -1182,58 +1361,76 @@ class PaginaMaquina(QWidget):
         self.f_retorno = Faixa(c)
         self.f_mensagem = Faixa(c)
         self.f_sugestao = Faixa(c)
-        self.f_motivo = Faixa(c)
-        for f in (self.f_retorno, self.f_mensagem, self.f_sugestao, self.f_motivo):
+        for f in (self.f_retorno, self.f_mensagem, self.f_sugestao):
             sl.addWidget(f)
+
+        # O que está acontecendo e o que fazer (textos.situacao).
+        self.quadro = QFrame()
+        self.quadro.setObjectName("Quadro")
+        ql = QHBoxLayout(self.quadro)
+        ql.setContentsMargins(18, 16, 18, 16)
+        ql.setSpacing(16)
+        frases = QVBoxLayout()
+        frases.setSpacing(4)
+        self.q_titulo = rotulo(nome="QuadroTitulo", selecionavel=True)
+        self.q_ajuda = rotulo(nome="QuadroAjuda", selecionavel=True)
+        for r in (self.q_titulo, self.q_ajuda):
+            r.setTextFormat(Qt.TextFormat.PlainText)
+            r.setWordWrap(True)
+            frases.addWidget(r)
+        ql.addLayout(frases, 1)
+        self.q_botao = QPushButton()
+        definir_prop(self.q_botao, "papel", "primario")
+        self.q_botao.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.q_botao.clicked.connect(self._acao_do_quadro)
+        self.q_botao.hide()
+        self.q_acao = ""
+        ql.addWidget(self.q_botao, 0, Qt.AlignmentFlag.AlignVCenter)
+        sl.addWidget(self.quadro)
 
         leituras = QFrame()
         leituras.setObjectName("Leituras")
         ll = QHBoxLayout(leituras)
         ll.setContentsMargins(0, 0, 0, 0)
         ll.setSpacing(0)
-        self.l_conexao = Leitura("Conexão")
         self.l_enviados = Leitura("Enviados hoje")
         self.l_pendentes = Leitura("Aguardando envio")
-        self.l_erros = Leitura("Erros seguidos")
-        self.l_tempo = Leitura("Tempo ligado", ultima=True)
-        for l in (self.l_conexao, self.l_enviados, self.l_pendentes, self.l_erros, self.l_tempo):
+        self.l_atividade = Leitura("Última atividade", ultima=True)
+        for l in (self.l_enviados, self.l_pendentes, self.l_atividade):
             ll.addWidget(l, 1)
         sl.addWidget(leituras)
 
-        detalhes = Secao("Detalhes da execução")
-        dg = QGridLayout(detalhes.corpo)
+        self.tecnico = Recolhivel("Detalhes técnicos", c)
+        dg = QGridLayout(self.tecnico.corpo)
         dg.setContentsMargins(0, 0, 0, 0)
         dg.setSpacing(0)
         dg.setColumnMinimumWidth(0, 220)
         dg.setColumnStretch(1, 1)
         self.detalhes: Dict[str, QLabel] = {}
         for i, (chave, titulo) in enumerate([
-            ("versao", "Versão em execução"), ("webhook", "Envio ao lab-apoio"),
-            ("conexao", "Conexão configurada"), ("log", "Arquivo de log"),
+            ("conexao", "Conexão configurada"), ("tempo", "Tempo ligado"), ("http", "Último envio (HTTP)"),
+            ("erros", "Erros seguidos no envio"), ("webhook", "Endereço de envio"), ("protocolo", "Protocolo"),
+            ("versao", "Versão em execução"), ("id", "ID e processo"), ("log", "Arquivo de log"),
         ]):
-            r = QFrame()
-            r.setObjectName("Rotulo")
-            rl = QVBoxLayout(r)
-            rl.setContentsMargins(12, 7, 12, 7)
-            rl.addWidget(rotulo(titulo, "RotuloNome"))
-            v = QFrame()
-            v.setObjectName("Valor")
-            vl = QVBoxLayout(v)
-            vl.setContentsMargins(12, 7, 12, 7)
             valor = rotulo(nome="Mono", selecionavel=True)
             valor.setWordWrap(True)
-            vl.addWidget(valor)
-            dg.addWidget(r, i, 0)
-            dg.addWidget(v, i, 1)
+            # Caminho ou URL longa não alarga a página; o texto inteiro fica na dica.
+            valor.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            linha_detalhe(dg, i, titulo, valor)
             self.detalhes[chave] = valor
-        sl.addWidget(detalhes)
+        sl.addWidget(self.tecnico)
         sl.addStretch(1)
+        rolagem = QScrollArea()
+        rolagem.setWidgetResizable(True)
+        rolagem.setFrameShape(QFrame.Shape.NoFrame)
+        rolagem.setWidget(status)
 
         self.form = FormConfig(painel, ponte, c)
         self.form.salvo.connect(self.acao_concluida.emit)
+        self.form.reiniciar.connect(lambda: self._acao("reiniciar"))
         self.log = VisaoLog(painel, c)
 
-        self.abas.addTab(status, tema.icone("status", c["texto2"]), "Status")
+        self.abas.addTab(rolagem, tema.icone("status", c["texto2"]), "Status")
         self.abas.addTab(self.form, tema.icone("config", c["texto2"]), "Configuração")
         self.abas.addTab(self.log, tema.icone("log", c["texto2"]), "Log")
 
@@ -1249,8 +1446,8 @@ class PaginaMaquina(QWidget):
     def definir_acesso(self, admin: bool) -> None:
         self.form.definir_acesso(admin)
         self.ck_ao_ligar.setEnabled(admin)
-        dica = "Remover da lista (o arquivo de configuração fica na pasta)"
-        self.bt_remover.setToolTip(dica if admin else dica + ". Pede a senha de administrador.")
+        dica = "O arquivo de configuração fica na pasta."
+        self.ac_remover.setToolTip(dica if admin else dica + " Pede a senha de administrador.")
 
     def _tick_log(self) -> None:
         if self.abas.currentWidget() is self.log and self.isVisible():
@@ -1267,7 +1464,7 @@ class PaginaMaquina(QWidget):
         self._atualizar()
 
     def _atualizar(self) -> None:
-        m, c = self.m, self.c
+        m = self.m
         h = m.get("health") or {}
         classe = classe_estado(m)
         rodando = m["estado"] == "rodando"
@@ -1276,67 +1473,75 @@ class PaginaMaquina(QWidget):
         self.nome.setText(m["titulo"])
         self.tag.setText(rotulo_estado(m).upper())
         definir_prop(self.tag, "estado", classe)
-        fraco = f"color:{c['texto3']}; font-size:8pt; letter-spacing:1px"
-        partes = [
-            f"<span style='{fraco}'>ID</span> <span style='font-family:Consolas,monospace'>{m['id']}</span>",
-            f"<span style='{fraco}'>SETOR</span> {m['tipo']}",
-            f"<span style='{fraco}'>PROTOCOLO</span> {m['protocolo']}",
-            f"<span style='{fraco}'>FLUXO</span> {m['sentido']}",
-        ]
-        if m.get("pid"):
-            partes.append(f"<span style='{fraco}'>PID</span> <span style='font-family:Consolas,monospace'>{m['pid']}</span>")
-        self.info.setText("&nbsp;&nbsp;&nbsp;".join(partes))
+        self.info.setText(f"Setor: {m['tipo']}")
 
-        self.bt_iniciar.setEnabled(not self.ocupado and not aberta and m["pronta"])
+        self.bt_iniciar.setVisible(not aberta)
+        self.bt_iniciar.setEnabled(not self.ocupado and m["pronta"])
         self.bt_iniciar.setToolTip("" if m["pronta"] else m["motivo"])
-        self.bt_reiniciar.setEnabled(not self.ocupado and aberta)
-        self.bt_parar.setEnabled(not self.ocupado and aberta)
-        self.bt_remover.setEnabled(not self.ocupado and not aberta)
+        self.bt_reiniciar.setVisible(aberta)
+        self.bt_reiniciar.setEnabled(not self.ocupado)
+        self.ac_parar.setEnabled(not self.ocupado and aberta)
+        self.ac_remover.setEnabled(not self.ocupado and not aberta)
+        self.ac_remover.setText("Remover da lista…" if not aberta else "Remover da lista (pare a máquina antes)")
         self.ck_ao_ligar.blockSignals(True)
         self.ck_ao_ligar.setChecked(bool(m.get("ao_ligar", True)))
         self.ck_ao_ligar.blockSignals(False)
 
-        if m.get("mensagem"):
+        s = textos.situacao(m)
+        definir_prop(self.quadro, "estado", s["estado"])
+        self.q_titulo.setText(s["titulo"])
+        self.q_ajuda.setText(s["ajuda"])
+        self.q_ajuda.setVisible(bool(s["ajuda"]))
+        self.q_acao = s["acao"]
+        self.q_botao.setText(s["botao"])
+        self.q_botao.setVisible(bool(s["acao"]))
+        self.q_botao.setEnabled(not self.ocupado)
+
+        # Com a máquina parada, a mensagem já está na frase principal.
+        if m.get("mensagem") and aberta:
             self.f_mensagem.mostrar("aviso", m["mensagem"])
         else:
             self.f_mensagem.hide()
-        s = m.get("sugestao_porta")
-        if s:
+        p = m.get("sugestao_porta")
+        if p:
             self.f_sugestao.mostrar(
                 "aviso",
-                f"{s['porta_antiga']} não existe mais, mas o adaptador desta máquina "
-                f"({s['descricao'] or 'USB'}) está em <b>{s['porta_nova']}</b>.",
-                f"Usar {s['porta_nova']}", lambda: self.exigir_admin(self._usar_porta_sugerida),
+                f"{p['porta_antiga']} não existe mais, mas o adaptador desta máquina "
+                f"({p['descricao'] or 'USB'}) está em <b>{p['porta_nova']}</b>.",
+                f"Usar {p['porta_nova']}", lambda: self.exigir_admin(self._usar_porta_sugerida),
             )
         else:
             self.f_sugestao.hide()
-        if not m["pronta"] and not aberta and m["configurada"]:
-            self.f_motivo.mostrar("aviso", m["motivo"])
-        else:
-            self.f_motivo.hide()
 
-        if not rodando:
-            self.l_conexao.definir("—", m["conexao"])
-        elif h.get("port_open"):
-            self.l_conexao.definir("ONLINE", m["conexao"], "ok")
-        else:
-            self.l_conexao.definir("OFFLINE", m["conexao"], "erro")
+        self.l_enviados.definir(h.get("files_sent_today", 0) if rodando else "—", "resultados")
+        self.l_pendentes.definir(m["pendentes"], "envio automático" if rodando else "vão quando a máquina iniciar",
+                                 "aviso" if m["pendentes"] else "")
+        atividade = tempo(h.get("last_activity_seconds_ago")) if rodando else "—"
+        self.l_atividade.definir(atividade if atividade == "—" else f"há {atividade}", "comunicação com a máquina")
+
         ultimo = h.get("last_webhook_status", -1)
-        envio = "" if not rodando or not ultimo or ultimo <= 0 else ("ok" if 200 <= ultimo < 300 else "erro")
-        self.l_enviados.definir(h.get("files_sent_today", 0) if rodando else "—",
-                                f"último HTTP {ultimo if ultimo and ultimo > 0 else '—'}", envio)
-        self.l_pendentes.definir(m["pendentes"], "arquivos em gerados/",
-                                 "aviso" if m["pendentes"] else ("ok" if rodando else ""))
-        erros = h.get("errors_consecutive", 0)
-        self.l_erros.definir(erros if rodando else "—", "no envio ao lab-apoio",
-                             ("erro" if erros else "ok") if rodando else "")
-        self.l_tempo.definir(tempo(h.get("uptime_seconds")) if rodando else "—",
-                             f"atividade há {tempo(h.get('last_activity_seconds_ago')) if rodando else '—'}")
+        for chave, texto in (
+            ("conexao", m["conexao"]),
+            ("tempo", tempo(h.get("uptime_seconds")) if rodando else "—"),
+            ("http", str(ultimo) if ultimo and ultimo > 0 else "—"),
+            ("erros", str(h.get("errors_consecutive", 0)) if rodando else "—"),
+            ("webhook", h.get("webhook_url") or "—"),
+            ("protocolo", f"{m['protocolo']} · {m['sentido']}"),
+            ("versao", h.get("version") or "—"),
+            ("id", m["id"] + (f" · PID {m['pid']}" if m.get("pid") else "")),
+            ("log", m["log"]),
+        ):
+            if self.detalhes[chave].text() != texto:  # não perde a seleção a cada atualização
+                self.detalhes[chave].setText(texto)
+                self.detalhes[chave].setToolTip(texto)
 
-        self.detalhes["versao"].setText(h.get("version") or "—")
-        self.detalhes["webhook"].setText(h.get("webhook_url") or "—")
-        self.detalhes["conexao"].setText(m["conexao"])
-        self.detalhes["log"].setText(m["log"])
+    def _acao_do_quadro(self) -> None:
+        if self.q_acao in ("iniciar", "reiniciar"):
+            self._acao(self.q_acao)
+        elif self.q_acao == "configurar":
+            self.abas.setCurrentWidget(self.form)
+        elif self.q_acao == "log":
+            self.abas.setCurrentWidget(self.log)
 
     def _acao(self, nome: str) -> None:
         m = self.m
@@ -1346,7 +1551,7 @@ class PaginaMaquina(QWidget):
             caixa.setWindowTitle("Parar máquina")
             caixa.setText(f"Parar a {m['titulo']}?")
             caixa.setInformativeText("Ela deixa de receber resultados até ser iniciada de novo. "
-                                     "O que estiver em gerados/ é enviado quando ela abrir.")
+                                     "O que estiver aguardando envio sai quando ela abrir.")
             sim = caixa.addButton("Parar", QMessageBox.ButtonRole.DestructiveRole)
             caixa.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
             caixa.exec()
@@ -1417,8 +1622,12 @@ class PaginaMaquina(QWidget):
 
         def pronto(r: Dict[str, Any]) -> None:
             if r.get("ok"):
-                extra = " Reinicie para aplicar." if r.get("rodando") else ""
-                self.f_retorno.mostrar("ok", f"Porta alterada para {s['porta_nova']}.{extra}")
+                if r.get("rodando"):
+                    self.f_retorno.mostrar("aviso", f"Porta alterada para {s['porta_nova']}. Ela só vale depois de "
+                                                    "reiniciar a máquina.",
+                                           "Reiniciar agora", lambda: self._acao("reiniciar"))
+                else:
+                    self.f_retorno.mostrar("ok", f"Porta alterada para {s['porta_nova']}.")
                 self.form.carregar()
             else:
                 self.f_retorno.mostrar("erro", " ".join((r.get("erros") or {}).values()) or r.get("mensagem", ""))
@@ -1585,10 +1794,10 @@ class PaginaPortas(QWidget):
 
 class DialogoPing(QDialog):
     """
-    Ping da máquina, para a unidade do config salvo, em dois passos:
-    1. Consultar etiqueta: lista os exames pendentes por interfaceamento e os atributos (só lê, não grava).
+    Testar conexão, para a unidade do config salvo:
+    1. Consultar etiqueta (ação principal): lista os exames pendentes por interfaceamento e os atributos (só lê, não grava).
        Clicar num atributo preenche o exame/item do envio, nas máquinas que mandam o código do Vida.
-    2. Enviar ping: simula o envio de um exame (etiqueta, exame e um item com valor) pela rota da máquina. O
+    2. Enviar resultado de teste (recolhido, pede confirmação, porque pode gravar na etiqueta): simula o envio de um exame (etiqueta, exame e um item com valor) pela rota da máquina. O
        lab-apoio trata como envio comum e registra na Atividade de integração.
     """
 
@@ -1596,7 +1805,7 @@ class DialogoPing(QDialog):
         super().__init__(parent)
         self.painel, self.ponte, self.c, self.maquina_id = painel, ponte, c, maquina_id
         titulo_maquina = maquinas.obter(maquina_id).titulo
-        self.setWindowTitle(f"Ping - {titulo_maquina}")
+        self.setWindowTitle(f"Testar conexão - {titulo_maquina}")
         self.setMinimumWidth(620)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 16)
@@ -1606,7 +1815,7 @@ class DialogoPing(QDialog):
         ico = QLabel()
         ico.setPixmap(tema.icone("ping", c["destaque"], 20).pixmap(20, 20))
         topo.addWidget(ico, 0, Qt.AlignmentFlag.AlignVCenter)
-        topo.addWidget(rotulo(f"Ping - {titulo_maquina}", "CabecaNome"), 1)
+        topo.addWidget(rotulo(f"Testar conexão - {titulo_maquina}", "CabecaNome"), 1)
         lay.addLayout(topo)
 
         valores = painel.ler_config(maquina_id)["valores"]
@@ -1615,10 +1824,8 @@ class DialogoPing(QDialog):
         self.formato = ping.formato(maquina_id) or ping.Formato(lambda *a: {})
         # Onde o envio aparece no Vida Exame: a tentativa da própria máquina, como os envios de verdade.
         destino = ping.DESTINO_NO_SISTEMA
-        ajuda = rotulo("1. Consultar etiqueta: confere a conexão com a unidade e lista os exames e atributos "
-                       "da etiqueta, sem gravar nada.\n2. Enviar ping: simula o envio de um exame por esta máquina, "
-                       "pela rota dela. Se a etiqueta tiver o exame, o valor é gravado nela como um resultado da "
-                       "máquina: use uma etiqueta de teste.", "Ajuda")
+        ajuda = rotulo("Leia uma etiqueta para conferir a conexão com a unidade e ver os exames dela. "
+                       "A consulta não grava nada.", "Ajuda")
         ajuda.setWordWrap(True)
         lay.addWidget(ajuda)
         rota = ping.url_envio(valores).split("?", 1)[0] or "(vazio)"
@@ -1626,30 +1833,49 @@ class DialogoPing(QDialog):
         info = rotulo(f"Unidade (franchise_credential_id): {unidade}\nConsulta: {rota_consulta}\n"
                       f"Rota da máquina: {rota}\nDestino: {destino}", "Mono", selecionavel=True)
         info.setWordWrap(True)
-        lay.addWidget(info)
 
-        grade = QGridLayout()
-        grade.setHorizontalSpacing(10)
-        grade.setVerticalSpacing(6)
         self.etiqueta = QLineEdit()
         self.etiqueta.setPlaceholderText("Leia ou digite a etiqueta")
+        self.etiqueta.returnPressed.connect(self.consultar)  # Enter na etiqueta só consulta (não grava)
+        self.bt_consultar = QPushButton(tema.icone("verificar", c["destaque_texto"], 14), "Consultar etiqueta")
+        definir_prop(self.bt_consultar, "papel", "primario")
+        self.bt_consultar.setToolTip("Lista os exames e atributos da etiqueta na unidade (não grava nada).")
+        self.bt_consultar.clicked.connect(self.consultar)
+        linha_etiqueta = QHBoxLayout()
+        linha_etiqueta.setSpacing(8)
+        linha_etiqueta.addWidget(self.etiqueta, 1)
+        linha_etiqueta.addWidget(self.bt_consultar)
+        lay.addLayout(linha_etiqueta)
+
         self.exame = QLineEdit(self.formato.exame_padrao)
         self.exame.setPlaceholderText("Código do exame (ex.: GLI)")
         self.item = QLineEdit(self.formato.item_padrao)
         self.item.setPlaceholderText(self.formato.dica_item)
         self.valor = QLineEdit(ping.VALOR_PADRAO)
         self.valor.setPlaceholderText("Valor teste")
+        self.envio = Recolhivel("Enviar resultado de teste", c)
+        el = QVBoxLayout(self.envio.corpo)
+        el.setContentsMargins(12, 10, 12, 12)
+        el.setSpacing(8)
+        alerta = rotulo("Simula o envio de um exame por esta máquina. Se a etiqueta tiver o exame, o valor é "
+                        "gravado nela: use uma etiqueta de teste.", "Erro")
+        alerta.setWordWrap(True)
+        el.addWidget(alerta)
+        grade = QGridLayout()
+        grade.setHorizontalSpacing(10)
+        grade.setVerticalSpacing(6)
         linha = 0
-        for nome, campo in (("Etiqueta", self.etiqueta), ("Exame", self.exame),
-                            (self.formato.rotulo_item, self.item), ("Valor", self.valor)):
+        for nome, campo in (("Exame", self.exame), (self.formato.rotulo_item, self.item), ("Valor", self.valor)):
             if campo is self.exame and not self.formato.usa_exame:
                 continue
             grade.addWidget(rotulo(nome, "RotuloNome"), linha, 0)
             grade.addWidget(campo, linha, 1)
-            # Enter na etiqueta só consulta (não grava); nos outros campos, envia o ping.
-            campo.returnPressed.connect(self.consultar if campo is self.etiqueta else self.enviar)
             linha += 1
-        lay.addLayout(grade)
+        el.addLayout(grade)
+        self.bt_enviar = QPushButton(tema.icone("ping", c["erro"], 14), "Enviar resultado de teste…")
+        definir_prop(self.bt_enviar, "papel", "perigo")
+        self.bt_enviar.clicked.connect(self.enviar)
+        el.addWidget(self.bt_enviar, 0, Qt.AlignmentFlag.AlignRight)
 
         self.tabela = QTableWidget(0, 4)
         self.tabela.setHorizontalHeaderLabels(["EXAME", "ATRIBUTO", "NOME", "UNIDADE"])
@@ -1674,23 +1900,24 @@ class DialogoPing(QDialog):
         self.detalhe.hide()
         lay.addWidget(self.detalhe)
 
+        lay.addWidget(self.envio)
+        tecnico = Recolhivel("Detalhes técnicos", c)
+        tl = QVBoxLayout(tecnico.corpo)
+        tl.setContentsMargins(12, 10, 12, 10)
+        tl.addWidget(info)
+        lay.addWidget(tecnico)
+        for parte in (self.envio, tecnico):
+            parte.alternado.connect(lambda _: QTimer.singleShot(0, self.adjustSize))
+
         botoes = QHBoxLayout()
         botoes.addStretch(1)
         fechar = QPushButton("Fechar")
         fechar.clicked.connect(self.reject)
-        self.bt_consultar = QPushButton("Consultar etiqueta")
-        self.bt_consultar.setToolTip("Lista os exames e atributos da etiqueta na unidade (não grava nada).")
-        self.bt_consultar.clicked.connect(self.consultar)
-        self.bt_enviar = QPushButton(tema.icone("ping", c["destaque_texto"], 14), "Enviar ping")
-        definir_prop(self.bt_enviar, "papel", "primario")
-        # Sem botão padrão: o Enter de cada campo decide (senão o Enter na etiqueta também enviaria o ping).
+        # Sem botão padrão: o Enter só consulta, e só com o cursor na etiqueta.
         for b in (fechar, self.bt_consultar, self.bt_enviar):
             b.setAutoDefault(False)
             b.setDefault(False)
-        self.bt_enviar.clicked.connect(self.enviar)
         botoes.addWidget(fechar)
-        botoes.addWidget(self.bt_consultar)
-        botoes.addWidget(self.bt_enviar)
         lay.addLayout(botoes)
 
     def consultar(self) -> None:
@@ -1746,6 +1973,7 @@ class DialogoPing(QDialog):
             self.exame.setText(exame)
         if self.formato.item_da_consulta and codigo:
             self.item.setText(codigo)
+        self.envio.abrir()
         if not (self.formato.exame_da_consulta or self.formato.item_da_consulta):
             self.faixa.mostrar("info", f"Nesta máquina o {self.formato.rotulo_item.lower()} é o nome do item na "
                                        f"máquina ({self.formato.dica_item}), não o código do Vida: preencha à mão.")
@@ -1763,10 +1991,25 @@ class DialogoPing(QDialog):
                 self.faixa.mostrar("aviso", aviso)
                 campo.setFocus()
                 return
+        if not self._confirmar_envio(etiqueta):
+            return
         self.bt_enviar.setEnabled(False)
         self.faixa.mostrar("info", "Enviando o exame teste pela rota da máquina...")
         self.detalhe.hide()
         self.ponte.executar(lambda: self.painel.ping(self.maquina_id, etiqueta, exame, item, valor), self._resultado)
+
+    def _confirmar_envio(self, etiqueta: str) -> bool:
+        caixa = QMessageBox(self)
+        caixa.setIcon(QMessageBox.Icon.Warning)
+        caixa.setWindowTitle("Enviar resultado de teste")
+        caixa.setText(f"Enviar um resultado de teste para a etiqueta {etiqueta}?")
+        caixa.setInformativeText("Se a etiqueta tiver o exame, o valor é gravado como resultado. "
+                                 "Não use a etiqueta de um paciente.")
+        sim = caixa.addButton("Enviar teste", QMessageBox.ButtonRole.DestructiveRole)
+        cancelar = caixa.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+        caixa.setDefaultButton(cancelar)
+        caixa.exec()
+        return caixa.clickedButton() is sim
 
     def _resultado(self, r: Dict[str, Any]) -> None:
         self.bt_enviar.setEnabled(True)
@@ -1831,7 +2074,7 @@ class DialogoLogin(QDialog):
 
         if not painel.sessao.definida:
             self._mostrar_erro("Este leitor.exe foi gerado sem senha mestra: a edição fica bloqueada. "
-                               "Defina a senha (python3 -m shared.painel.acesso) e gere o .exe de novo.")
+                               "Defina a variável LEITOR_HASH_SENHA (python3 -m shared.painel.acesso) e gere o .exe de novo.")
             self.senha.setEnabled(False)
             self.bt_entrar.setEnabled(False)
 
@@ -2167,11 +2410,13 @@ class JanelaPrincipal(QMainWindow):
         self.pagina_portas = PaginaPortas(painel, self.ponte, self.c)
         self.pagina_portas.selecionar.connect(self.selecionar_maquina)
         self.pagina_adicionar = PaginaAdicionar(painel, self.ponte, self.c)
+        self.pagina_adicionar.gravada.connect(lambda _: self.atualizar())
         self.pagina_adicionar.adicionado.connect(self._adicionada)
         self.paginas.addWidget(self.pagina_maquina)
         self.paginas.addWidget(self.pagina_portas)
         self.paginas.addWidget(self.pagina_adicionar)
-        for alvo in (self.pagina_maquina, self.pagina_maquina.form, self.pagina_adicionar.form):
+        self.nav.itemClicked.connect(self._nav_clicado)
+        for alvo in (self.pagina_maquina, self.pagina_maquina.form, self.pagina_adicionar, self.pagina_adicionar.form):
             alvo.exigir_admin = self.exigir_admin
         corpo.addWidget(self.paginas, 1)
         rl.addLayout(corpo, 1)
@@ -2488,11 +2733,11 @@ class JanelaPrincipal(QMainWindow):
         for m in maquinas:
             self.widgets_nav[m["id"]].definir(m)
 
-        em_exec = sum(1 for m in maquinas if m["estado"] == "rodando")
+        conectadas = sum(1 for m in maquinas if classe_estado(m) == "ok")
         pend = sum(m["pendentes"] for m in maquinas)
         cor_pend = self.c["barra_aviso"] if pend else self.c["barra_texto"]
         self.resumo.setText(
-            f"Em execução <b style='color:{self.c['barra_texto']}'>{em_exec}/{len(maquinas)}</b>"
+            f"Conectadas <b style='color:{self.c['barra_texto']}'>{conectadas}/{len(maquinas)}</b>"
             f"&nbsp;&nbsp;&nbsp;&nbsp;Aguardando envio <b style='color:{cor_pend}'>{pend}</b>"
         )
         self.st_painel.setText(f"<span style='color:{self.c['ok']}'>●</span> Painel ativo")
@@ -2514,7 +2759,9 @@ class JanelaPrincipal(QMainWindow):
             elif maquinas and atual is not self.pagina_adicionar:
                 alvo = maquinas[0]["id"]
             else:
-                alvo = "__adicionar__" if "__adicionar__" in self.itens else (maquinas[0]["id"] if maquinas else "__portas__")
+                nova = self.pagina_adicionar.nova  # último modelo disponível acabou de ser adicionado
+                alvo = "__adicionar__" if "__adicionar__" in self.itens else (
+                    nova if nova in self.itens else maquinas[0]["id"] if maquinas else "__portas__")
             self.nav.setCurrentItem(self.itens[alvo])
         elif self.selecionada and self.paginas.currentWidget() is self.pagina_maquina:
             m = next((x for x in maquinas if x["id"] == self.selecionada), None)
@@ -2530,8 +2777,10 @@ class JanelaPrincipal(QMainWindow):
             self.pagina_portas.carregar(False)
             return
         if mid == "__adicionar__":
-            self.paginas.setCurrentWidget(self.pagina_adicionar)
-            self.pagina_adicionar.preparar()
+            # A lista é refeita no passo 3 (máquina nova): aí a página continua de onde estava.
+            if self.paginas.currentWidget() is not self.pagina_adicionar:
+                self.paginas.setCurrentWidget(self.pagina_adicionar)
+                self.pagina_adicionar.preparar()
             return
         self.selecionada = mid
         self.paginas.setCurrentWidget(self.pagina_maquina)
@@ -2539,16 +2788,23 @@ class JanelaPrincipal(QMainWindow):
         if m:
             self.pagina_maquina.definir(m)
 
+    def _nav_clicado(self, item: QListWidgetItem) -> None:
+        """Clique em "Adicionar equipamento": pede a senha já na entrada, não no fim do formulário."""
+        if item.data(Qt.ItemDataRole.UserRole) == "__adicionar__" and not self.painel.admin():
+            self.exigir_admin(lambda: None)
+
     def _adicionada(self, mid: str) -> None:
         self.selecionada = mid
         self.paginas.setCurrentWidget(self.pagina_maquina)
         self.pagina_maquina.m = {}  # força recarregar o formulário e o log
+        self.selecionar_maquina(mid)
         self.atualizar()
 
     def _removida(self, mid: str) -> None:
         if self.selecionada == mid:
             self.selecionada = ""
             self.paginas.setCurrentWidget(self.pagina_adicionar)
+            self.pagina_adicionar.preparar()
         self.atualizar()
 
     def selecionar_maquina(self, mid: str) -> None:

@@ -28,6 +28,13 @@ fi
 
 WINPS1="$(wslpath -w "$PS1")"
 echo "Compilando ($ALVO) com o PyInstaller no Windows..."
-# Repassa o LEITOR_BUILD_LIMPO ao PowerShell do Windows (WSLENV).
-export WSLENV="${WSLENV:+$WSLENV:}LEITOR_BUILD_LIMPO"
+if [ "$ALVO" = "leitor" ] || [ "$ALVO" = "todas" ]; then
+    if [ -z "${LEITOR_HASH_SENHA:-}" ]; then
+        echo "LEITOR_HASH_SENHA nao definida: o leitor.exe sairia com a configuracao bloqueada."
+        echo "Abra um terminal novo (a variavel fica no ~/.bashrc) ou gere com: python3 -m shared.painel.acesso"
+        exit 1
+    fi
+fi
+# Repassa as variaveis ao PowerShell do Windows (WSLENV).
+export WSLENV="${WSLENV:+$WSLENV:}LEITOR_BUILD_LIMPO:LEITOR_HASH_SENHA"
 powershell.exe -ExecutionPolicy Bypass -File "$WINPS1"

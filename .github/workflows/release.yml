@@ -55,6 +55,11 @@ jobs:
         run: python Comandos/notas_release.py "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'atual' }}" notas.md
       - name: Compila o leitor.exe
         working-directory: universal
+        # Hash da senha mestra: secret LEITOR_HASH_SENHA do repositório. A release para sem ele; o build de teste
+        # em branch sai com a edição bloqueada.
+        env:
+          LEITOR_HASH_SENHA: ${{ secrets.LEITOR_HASH_SENHA }}
+          LEITOR_SEM_SENHA: ${{ !startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
         run: python -m PyInstaller --noconfirm --clean leitor.spec
       - name: Confere que o leitor.exe abre
         # Máquina inexistente: o .exe sobe, recusa e sai com 2 (SAIDA_MAQUINA_DESCONHECIDA).

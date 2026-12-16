@@ -10,6 +10,25 @@ protocolo padrão), MINOR para função nova e PATCH para correção. Merges, do
 recompilações sem mudança de código não sobem a versão. O começo é o commit inicial (1.0.0, 18/05/2026), as antigas
 7.0.0 a 7.9.0 viraram 8.0.0 a 9.0.0 e a tabela commit a commit está em `docs/historico-versoes.md`.
 
+## 9.1.0 - 2026-12-16
+
+MINOR: painel do `leitor.exe` mais simples. Nada muda na comunicação com as máquinas nem nos configs.
+
+- **Status:** abre com uma frase que diz o que está acontecendo e o que fazer (`shared/painel/textos.py`), com o botão
+  da ação ao lado (Iniciar, Reiniciar, Abrir configuração, Ver log). Ficam à vista Enviados hoje, Aguardando envio e
+  Última atividade; o resto vai para "Detalhes técnicos", recolhido. O topo conta as máquinas **conectadas**.
+- **Cabeçalho:** Testar conexão, Iniciar ou Reiniciar (conforme o estado) e o menu "⋯", com Parar, Iniciar ao ligar e
+  Remover da lista.
+- **Configuração:** à vista só o tipo de conexão, a porta e a velocidade; o resto fica em "Avançado", que abre sozinho
+  quando um campo dele tem erro. Ao salvar com a máquina rodando, aparece "Reiniciar agora".
+- **Adicionar equipamento:** três passos (modelo, conexão, testar e concluir), com a senha pedida na entrada. O
+  último passo pode iniciar a máquina.
+- **Testar conexão** (antigo Ping): consultar a etiqueta é a ação principal e não grava nada. O envio do exame teste
+  fica recolhido e pede confirmação, porque pode gravar na etiqueta.
+- **Senha mestra:** trocada, e o hash saiu do código. Vem da variável de ambiente `LEITOR_HASH_SENHA` no build e vai
+  embutido no `.exe`, que ignora a variável do Windows. Sem ela, o build do leitor para com o aviso. A release no
+  GitHub precisa do secret de mesmo nome.
+
 ## 9.0.1 - 2026-12-11
 
 PATCH: a PKL em TCP não encerra mais a cada transmissão.

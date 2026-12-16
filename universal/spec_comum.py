@@ -4,6 +4,8 @@ leitor_linux.spec): o que entra, o que fica de fora e os arquivos embutidos.
 """
 
 import os
+import sys
+import tempfile
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.abspath(os.path.join(AQUI, '..'))
@@ -12,6 +14,25 @@ PATHEX = [RAIZ, os.path.join(RAIZ, 'urit-5160'), os.path.join(RAIZ, 'urit-8021')
 
 # Ícone (a janela usa) e CHANGELOG (o "Sobre esta versão" mostra o trecho da versão).
 DATAS = [(os.path.join(AQUI, 'icone'), 'icone'), (os.path.join(RAIZ, 'CHANGELOG.md'), '.')]
+
+
+def dados_senha():
+    """
+    Hash da senha mestra (variável LEITOR_HASH_SENHA) como arquivo a embutir. Sem a variável o build para, para
+    não sair um .exe com a edição bloqueada; LEITOR_SEM_SENHA=1 libera (build de teste no GitHub Actions).
+    """
+    sys.path.insert(0, RAIZ)
+    from shared.painel import acesso
+    valor = os.environ.get(acesso.VARIAVEL_HASH, "").strip()
+    if not valor and os.environ.get("LEITOR_SEM_SENHA") == "1":
+        return []
+    if not acesso.hash_valido(valor):
+        raise SystemExit(f"{acesso.VARIAVEL_HASH} ausente ou invalida. Gere com: python3 -m shared.painel.acesso")
+    caminho = os.path.join(tempfile.mkdtemp(prefix="leitor_senha_"), acesso.ARQUIVO_HASH)
+    with open(caminho, "w", encoding="utf-8") as f:
+        f.write(valor)
+    return [(caminho, '.')]
+
 
 HIDDENIMPORTS = [
     # Máquinas: os mesmos nomes de shared/maquinas.py (importadas por nome).
@@ -34,6 +55,7 @@ HIDDENIMPORTS = [
     'shared.painel.processos',
     'shared.painel.nucleo',
     'shared.painel.janela',
+    'shared.painel.textos',
     'shared.painel.tema',
     'shared.painel.atualizacao',
     'shared.painel.janela_versao',

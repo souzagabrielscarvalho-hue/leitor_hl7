@@ -88,12 +88,15 @@ continuam existindo e funcionando como antes.
 
 - **Abrir o painel:** dois cliques no `leitor.exe`. O painel é uma janela nativa do programa, em Qt (PySide6, Qt
   Widgets), sem navegador. Abrir de novo só traz para a frente a janela que já está aberta.
-- **Equipamentos:** a lista mostra só as máquinas adicionadas neste computador. "Adicionar equipamento" escolhe o
-  modelo, a pasta do `config_<maquina>.json` e os parâmetros; se a pasta já tiver o arquivo, ele é usado como está
+- **Equipamentos:** a lista mostra só as máquinas adicionadas neste computador. "Adicionar equipamento" pede a
+  senha e segue três passos: modelo (com a pasta do `config_<maquina>.json` em "Avançado"), conexão e testar; se a pasta já tiver o arquivo, ele é usado como está
   (nunca é sobrescrito). Configs que já existem ao lado do `leitor.exe` entram na lista sozinhos. A lista fica em
   `leitor_painel.json`, ao lado do `leitor.exe`; "Remover da lista" mantém o arquivo.
-- **Por equipamento:** status (conexão, enviados hoje, pendentes em `gerados/`, erros, tempo ligado), formulário do
-  `config_<maquina>.json` (na pasta escolhida ao adicionar), iniciar/parar/reiniciar e o log ao vivo com filtro.
+- **Por equipamento:** status (uma frase com o que está acontecendo e o que fazer, enviados hoje, aguardando envio e última
+  atividade; o resto em "Detalhes técnicos"), configuração (conexão à vista, o resto em "Avançado"), iniciar ou
+  reiniciar, e o log ao vivo com filtro. Parar, "Iniciar ao ligar" e remover ficam no menu "⋯".
+- **Testar conexão:** consulta uma etiqueta na unidade, sem gravar nada. "Enviar resultado de teste" fica recolhido e
+  pede confirmação: se a etiqueta tiver o exame, o valor é gravado nela.
 - **Pastas e arquivos:** a pasta `Analisador<MAQUINA>` fica sempre na Área de Trabalho (a que o Windows informa,
   inclusive no OneDrive), e cada `.exe` fica junto do seu `config_<maquina>.json`, no PC e em `build/`.
 - **Log:** na aba Log, o que deu certo (`✓`) sai em verde e os erros (`✗`, ERROR) em vermelho.
@@ -113,7 +116,7 @@ continuam existindo e funcionando como antes.
   já existir na pasta nova é usado como está); os dados das máquinas não saem da Área de Trabalho. A escolha fica em
   `leitor_raiz.json`, ao lado do `leitor.exe`.
 - **Iniciar com o Windows:** o painel abre minimizado ao entrar no Windows (`leitor.exe --ao-ligar`, em
-  `HKCU\...\Run`) e inicia as máquinas com "Iniciar ao ligar" marcado no cabeçalho delas.
+  `HKCU\...\Run`) e inicia as máquinas com "Iniciar ao ligar o computador" marcado no menu "⋯" delas.
 - **Portas seriais:** lista as COM (inclusive virtuais: com0com, VSPE, Eltima) com descrição, fabricante, VID:PID,
   série e posição USB; mostra o equipamento configurado em cada uma e, em "Verificar disponibilidade", se outro
   programa está com ela. Se o Windows trocar o número da COM do adaptador de uma máquina, o painel sugere a COM nova.
@@ -127,15 +130,20 @@ continuam existindo e funcionando como antes.
 
 ### Senha mestra
 
-A senha de administrador é a mesma em todas as unidades e vai embutida no `leitor.exe` só como hash
-PBKDF2-SHA256, em `HASH_SENHA_MESTRA` (`shared/painel/acesso.py`). O repositório é público: nunca escreva a senha em
-arquivo, commit ou chat, e use 14+ caracteres. Para definir ou trocar (grava só o hash) e depois recompilar:
+A senha de administrador é a mesma em todas as unidades. O repositório é público: nem a senha nem o hash dela ficam no
+código. O hash PBKDF2-SHA256 vem da variável de ambiente `LEITOR_HASH_SENHA` e o build o embute no `leitor.exe`. O
+`.exe` usa só o hash embutido e ignora a variável do Windows, para ninguém trocar a senha no PC da unidade.
+
+Para trocar, gere a linha, ponha no `~/.bashrc`, abra um terminal novo e recompile (use 14+ caracteres: o hash vai
+dentro do `.exe` publicado e pode ser atacado por força bruta):
 
 ```bash
 python3 -m shared.painel.acesso
 ```
 
-Sem hash, o painel abre normalmente, mas não deixa alterar nenhuma configuração.
+Para a release, cadastre o mesmo valor (sem as aspas) como secret `LEITOR_HASH_SENHA` em Settings > Secrets and
+variables > Actions. Sem a variável, o build do leitor para com um aviso; em desenvolvimento, o painel abre, mas não
+deixa alterar nenhuma configuração. O `.exe` de teste em branch sai sem senha se o secret não existir.
 
 ### Publicar uma versão
 

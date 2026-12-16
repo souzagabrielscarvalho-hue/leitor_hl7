@@ -30,8 +30,13 @@ Responda, comente o código e escreva commits em português do Brasil.
 - Toda máquina aceita serial ou TCP (`"modo"`, `tcp_host`, `tcp_port` no config). O TCP genérico está em
   `shared/conexao_tcp.py` (servidor que se comporta como porta serial para os laços da base); a CA-150, a URIT e a
   BH5100 têm o TCP próprio delas. Máquina nova ganha as duas formas e uma porta TCP padrão diferente das outras.
-- Alterar configuração no painel exige a senha mestra (`shared/painel/acesso.py`). No código vai só o hash PBKDF2
-  (`HASH_SENHA_MESTRA`); a senha em texto nunca vai para arquivo, commit, teste ou log.
+- Alterar configuração no painel exige a senha mestra (`shared/painel/acesso.py`). Nem a senha nem o hash ficam no
+  repositório: o hash PBKDF2 vem da variável de ambiente `LEITOR_HASH_SENHA` (no `~/.bashrc` e no secret do GitHub) e
+  o `universal/leitor.spec` o embute no `.exe`. O `.exe` ignora a variável do Windows, senão o operador definiria a
+  própria senha. A senha em texto nunca vai para arquivo, commit, teste ou log.
+- O painel fala a língua de quem opera a máquina: a aba Status abre com a frase de `shared/painel/textos.py`
+  (`situacao`: o que está acontecendo e o que fazer). Termo técnico (HTTP, PID, chave do config, pasta) fica em
+  "Detalhes técnicos" ou "Avançado", nunca à vista. Ação que grava em etiqueta pede confirmação.
 - A base comum fica em `shared/base_analisador.py` e serve a todas as máquinas. Não mude o comportamento das outras
   máquinas para atender uma: prefira um gancho (método com padrão vazio) e sobrescreva na máquina.
 
@@ -85,7 +90,7 @@ Responda, comente o código e escreva commits em português do Brasil.
 ### 5. Sempre deixar o número da versão
 
 - A versão é uma só para todos os leitores, em `shared/versao.py` (`VERSAO`), no formato MAJOR.MINOR.PATCH. A atual
-  é **9.0.1**. A numeração foi recalculada commit a commit em 09/12/2026 (as antigas 7.x viraram 8.0.0 a 9.0.0;
+  é **9.1.0**. A numeração foi recalculada commit a commit em 09/12/2026 (as antigas 7.x viraram 8.0.0 a 9.0.0;
   tabela em `docs/historico-versoes.md`): use o mesmo critério ao subir a versão.
 - Toda mudança que gera `.exe` novo sobe a versão (MAJOR: muda a instalação, como config, rota ou protocolo;
   MINOR: função nova; PATCH: correção) e ganha uma entrada no `CHANGELOG.md`.

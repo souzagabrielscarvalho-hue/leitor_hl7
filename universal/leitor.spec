@@ -3,6 +3,10 @@
 # Painel em Qt (PySide6-Essentials); o ícone vai junto para a janela usar.
 
 import os
+import sys
+
+sys.path.insert(0, SPECPATH)
+from spec_comum import dados_senha
 
 RAIZ = os.path.abspath(os.path.join(SPECPATH, '..'))
 
@@ -11,7 +15,9 @@ a = Analysis(
     pathex=[RAIZ, os.path.join(RAIZ, 'urit-5160'), os.path.join(RAIZ, 'urit-8021')],
     binaries=[],
     # Ícone (a janela usa) e CHANGELOG (o "Sobre esta versão" mostra o trecho da versão).
-    datas=[(os.path.join(SPECPATH, 'icone'), 'icone'), (os.path.join(RAIZ, 'CHANGELOG.md'), '.')],
+    datas=[(os.path.join(SPECPATH, 'icone'), 'icone'), (os.path.join(RAIZ, 'CHANGELOG.md'), '.')]
+    # Hash da senha mestra, da variável de ambiente LEITOR_HASH_SENHA (nunca no repositório).
+    + dados_senha(),
     hiddenimports=[
         # Máquinas: os mesmos nomes de shared/maquinas.py (importadas por nome).
         'bh5100.bh5100',
@@ -33,6 +39,7 @@ a = Analysis(
         'shared.painel.processos',
         'shared.painel.nucleo',
         'shared.painel.janela',
+        'shared.painel.textos',
         'shared.painel.tema',
         'shared.painel.atualizacao',
         'shared.painel.janela_versao',

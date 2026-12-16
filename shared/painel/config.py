@@ -75,6 +75,9 @@ CAMPOS: Dict[str, Dict[str, Any]] = {
     },
 }
 
+# Campos sempre à vista no painel; os outros ficam em "Avançado".
+CHAVES_ESSENCIAIS = ("modo", "com_port", "baud_rate", "tcp_port")
+
 # Chaves que não podem vir preenchidas de fábrica: identificam a unidade.
 CHAVES_DA_UNIDADE = ("franchise_credential_id", "exam_images_machine_token", "pkl_machine_id")
 
@@ -283,8 +286,8 @@ def pronta(maquina_id: str, pasta: Optional[str] = None) -> Tuple[bool, str]:
     if dados["erro_leitura"]:
         return False, f"O config não pôde ser lido: {dados['erro_leitura']}"
     if dados["erros"]:
-        lista = ", ".join(sorted(dados["erros"]))
-        return False, f"Corrija o config antes de iniciar ({lista})."
+        lista = ", ".join(sorted(CAMPOS[c]["rotulo"] if c in CAMPOS else c for c in dados["erros"]))
+        return False, f"Corrija a configuração antes de iniciar: {lista}."
     return True, ""
 
 
