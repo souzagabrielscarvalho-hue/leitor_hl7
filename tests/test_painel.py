@@ -1219,6 +1219,58 @@ class TestJanelaQt(ComPastas):
         self.assertFalse(pagina.ac_remover.isEnabled())
         self.assertIn("não está conectada", pagina.q_titulo.text())
 
+    def test_reinicio_mostra_a_acao_e_o_aviso_some(self):
+        import threading
+        self.adicionar("ca150")
+        self.janela.selecionar_maquina("ca150")
+        pagina = self.janela.pagina_maquina
+        pagina.timer_aviso.setInterval(300)
+        pagina.definir(dict(pagina.m, estado="rodando", health={"port_open": True}))
+        liberar = threading.Event()
+        self.addCleanup(liberar.set)
+
+        def reiniciar(_mid):
+            liberar.wait(10)
+            return {"ok": True}
+
+        with mock.patch.object(self.painel, "reiniciar", side_effect=reiniciar):
+            pagina._acao("reiniciar")
+            # No meio do reinício o estado passa por "parada": a tela continua em "Reiniciando".
+            pagina.definir(dict(pagina.m, estado="parada", health=None))
+            self.assertIn("Reiniciando", pagina.q_titulo.text())
+            self.assertEqual(pagina.tag.text(), "REINICIANDO")
+            self.assertTrue(pagina.bt_iniciar.isHidden())
+            self.assertFalse(pagina.bt_reiniciar.isEnabled())
+            # Outra máquina não herda a frase.
+            self.assertNotEqual(pagina.em_curso[0], "bh5100")
+            liberar.set()
+            self.esperar(lambda: not pagina.f_retorno.isHidden())
+        self.assertEqual(pagina.em_curso, ("", ""))
+        self.esperar(lambda: pagina.f_retorno.isHidden())  # some sozinho
+        with mock.patch.object(self.painel, "iniciar", return_value={"ok": False, "mensagem": "Falhou X."}):
+            pagina._acao("iniciar")
+            self.esperar(lambda: not pagina.f_retorno.isHidden())
+        self.assertFalse(pagina.timer_aviso.isActive())  # erro fica na tela
+
+    def test_enter_na_confirmacao_nao_para_nem_remove(self):
+        from PySide6.QtWidgets import QMessageBox
+        self.adicionar("ca150")
+        self.janela.selecionar_maquina("ca150")
+        pagina = self.janela.pagina_maquina
+        padroes = []
+
+        def executar(caixa):
+            padroes.append(caixa.defaultButton().text())
+
+        with mock.patch.object(QMessageBox, "exec", executar), \
+                mock.patch.object(QMessageBox, "clickedButton", lambda caixa: caixa.defaultButton()), \
+                mock.patch.object(self.painel, "parar") as parar:
+            pagina._acao("parar")
+            pagina._remover()
+        self.assertEqual(padroes, ["Cancelar", "Cancelar"])
+        parar.assert_not_called()
+        self.assertIn("ca150", self.painel.adicionadas())
+
     def test_enviar_teste_so_com_confirmacao(self):
         from shared.painel.janela import DialogoPing
         self.adicionar("ca150")

@@ -19,6 +19,20 @@ def _como_conferir(m: Dict[str, Any]) -> str:
     return f"Confira se ela está ligada e se o cabo está na porta {conexao.split(' · ')[0]}."
 
 
+# Ação pedida no painel, enquanto roda: (frase, etiqueta de estado).
+EM_CURSO = {
+    "iniciar": ("Iniciando a {}…", "Iniciando"),
+    "parar": ("Parando a {}…", "Parando"),
+    "reiniciar": ("Reiniciando a {}…", "Reiniciando"),
+}
+
+
+def em_curso(m: Dict[str, Any], acao: str) -> Dict[str, str]:
+    """Frase enquanto a ação roda: no reinício a máquina passa por "parada", e isso não é um problema a mostrar."""
+    return {"estado": "aviso", "titulo": EM_CURSO[acao][0].format(m["titulo"]), "ajuda": "Aguarde alguns segundos.",
+            "acao": "", "botao": ""}
+
+
 def situacao(m: Dict[str, Any]) -> Dict[str, str]:
     """
     Frase principal da aba Status: {"estado", "titulo", "ajuda", "acao", "botao"}.

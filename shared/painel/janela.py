@@ -34,6 +34,8 @@ from shared.painel.nucleo import Painel
 
 INTERVALO_ESTADO_MS = 3000
 INTERVALO_LOG_MS = 3000
+# "Máquina iniciada." e afins somem sozinhos: depois disso só vale a frase do estado atual.
+TEMPO_AVISO_OK_MS = 6000
 
 ROTULO_ESTADO = {
     "rodando": "Em execução",
@@ -1290,6 +1292,13 @@ class PaginaMaquina(QWidget):
         self.painel, self.ponte, self.c = painel, ponte, c
         self.m: Dict[str, Any] = {}
         self.ocupado = False
+        self.em_curso = ("", "")  # (id da máquina, ação) enquanto iniciar/parar/reiniciar roda
+        self.timer_aviso = QTimer(self)
+        self.timer_aviso.setSingleShot(True)
+        self.timer_aviso.setInterval(TEMPO_AVISO_OK_MS)
+        # Só some aviso de sucesso: um erro mostrado nesse meio-tempo continua na tela.
+        self.timer_aviso.timeout.connect(
+            lambda: self.f_retorno.hide() if self.f_retorno.property("estado") == "ok" else None)
         self.exigir_admin: Callable[[Callable[[], None]], None] = lambda acao: acao()
 
         lay = QVBoxLayout(self)
@@ -1470,8 +1479,14 @@ class PaginaMaquina(QWidget):
         rodando = m["estado"] == "rodando"
         aberta = m["estado"] in ("rodando", "iniciando", "sem_resposta")
 
+        mid, acao = self.em_curso
+        acao = acao if mid == m["id"] else ""
+        if acao:
+            # Enquanto a ação roda, a tela mostra a ação, não os estados de passagem.
+            classe = "aviso"
+            aberta = acao != "iniciar"
         self.nome.setText(m["titulo"])
-        self.tag.setText(rotulo_estado(m).upper())
+        self.tag.setText((textos.EM_CURSO[acao][1] if acao else rotulo_estado(m)).upper())
         definir_prop(self.tag, "estado", classe)
         self.info.setText(f"Setor: {m['tipo']}")
 
@@ -1487,7 +1502,7 @@ class PaginaMaquina(QWidget):
         self.ck_ao_ligar.setChecked(bool(m.get("ao_ligar", True)))
         self.ck_ao_ligar.blockSignals(False)
 
-        s = textos.situacao(m)
+        s = textos.em_curso(m, acao) if acao else textos.situacao(m)
         definir_prop(self.quadro, "estado", s["estado"])
         self.q_titulo.setText(s["titulo"])
         self.q_ajuda.setText(s["ajuda"])
@@ -1553,26 +1568,35 @@ class PaginaMaquina(QWidget):
             caixa.setInformativeText("Ela deixa de receber resultados até ser iniciada de novo. "
                                      "O que estiver aguardando envio sai quando ela abrir.")
             sim = caixa.addButton("Parar", QMessageBox.ButtonRole.DestructiveRole)
-            caixa.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+            # Enter cancela: parar interrompe os resultados da máquina.
+            caixa.setDefaultButton(caixa.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole))
             caixa.exec()
             if caixa.clickedButton() is not sim:
                 return
         self.ocupado = True
+        self.em_curso = (m["id"], nome)
+        self.f_retorno.hide()
         self._atualizar()
         funcao = {"iniciar": self.painel.iniciar, "parar": self.painel.parar, "reiniciar": self.painel.reiniciar}[nome]
-        textos = {"iniciar": "Máquina iniciada.", "parar": "Máquina parada.", "reiniciar": "Máquina reiniciada."}
+        concluidas = {"iniciar": "Máquina iniciada.", "parar": "Máquina parada.", "reiniciar": "Máquina reiniciada."}
 
         def pronto(r: Dict[str, Any]) -> None:
             self.ocupado = False
+            self.em_curso = ("", "")
             if r.get("ok"):
-                self.f_retorno.mostrar("ok", textos[nome])
+                self._avisar_ok(concluidas[nome])
             else:
+                self.timer_aviso.stop()
                 self.f_retorno.mostrar("erro", r.get("mensagem", "Falhou."))
             self.abas.setCurrentIndex(0)
             self.acao_concluida.emit()
 
         mid = m["id"]
         self.ponte.executar(lambda: funcao(mid), pronto)
+
+    def _avisar_ok(self, texto: str) -> None:
+        self.f_retorno.mostrar("ok", texto)
+        self.timer_aviso.start()
 
     def _ao_ligar_mudou(self, marcado: bool) -> None:
         mid = self.m.get("id")
@@ -1598,7 +1622,7 @@ class PaginaMaquina(QWidget):
         caixa.setInformativeText(f"O arquivo de configuração não é apagado e continua em:\n{m.get('pasta_config', '')}\n\n"
                                  "Para voltar a usá-lo, adicione a máquina de novo apontando para essa pasta.")
         sim = caixa.addButton("Remover", QMessageBox.ButtonRole.DestructiveRole)
-        caixa.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+        caixa.setDefaultButton(caixa.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole))
         caixa.exec()
         if caixa.clickedButton() is not sim:
             return
@@ -1622,12 +1646,13 @@ class PaginaMaquina(QWidget):
 
         def pronto(r: Dict[str, Any]) -> None:
             if r.get("ok"):
+                self.timer_aviso.stop()
                 if r.get("rodando"):
                     self.f_retorno.mostrar("aviso", f"Porta alterada para {s['porta_nova']}. Ela só vale depois de "
                                                     "reiniciar a máquina.",
                                            "Reiniciar agora", lambda: self._acao("reiniciar"))
                 else:
-                    self.f_retorno.mostrar("ok", f"Porta alterada para {s['porta_nova']}.")
+                    self._avisar_ok(f"Porta alterada para {s['porta_nova']}.")
                 self.form.carregar()
             else:
                 self.f_retorno.mostrar("erro", " ".join((r.get("erros") or {}).values()) or r.get("mensagem", ""))
@@ -2731,7 +2756,8 @@ class JanelaPrincipal(QMainWindow):
             self.pagina_portas.definir_titulos(maquinas)
         self.pagina_adicionar.definir_disponiveis(disponiveis)
         for m in maquinas:
-            self.widgets_nav[m["id"]].definir(m)
+            if m["id"] != self.pagina_maquina.em_curso[0]:  # reiniciando: a lista não pisca "Parada"
+                self.widgets_nav[m["id"]].definir(m)
 
         conectadas = sum(1 for m in maquinas if classe_estado(m) == "ok")
         pend = sum(m["pendentes"] for m in maquinas)

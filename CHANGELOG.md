@@ -10,6 +10,16 @@ protocolo padrão), MINOR para função nova e PATCH para correção. Merges, do
 recompilações sem mudança de código não sobem a versão. O começo é o commit inicial (1.0.0, 18/05/2026), as antigas
 7.0.0 a 7.9.0 viraram 8.0.0 a 9.0.0 e a tabela commit a commit está em `docs/historico-versoes.md`.
 
+## 9.1.1 - 2026-12-16
+
+PATCH: ajustes no painel novo da 9.1.0 (Status com frases, "Avançado", adicionar em passos, Testar conexão).
+
+- O aviso "Máquina iniciada" (e os outros de sucesso) some sozinho em 6 s, em vez de ficar junto de um estado que já
+  mudou. Erros continuam na tela.
+- Ao iniciar, parar ou reiniciar, a tela mostra "Iniciando/Parando/Reiniciando a <máquina>…", sem passar por "está
+  parada" no meio do reinício.
+- Nas confirmações de Parar e Remover da lista, o botão já selecionado é "Cancelar": Enter não para a máquina.
+
 ## 9.1.0 - 2026-12-16
 
 MINOR: painel do `leitor.exe` mais simples. Nada muda na comunicação com as máquinas nem nos configs.
