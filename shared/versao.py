@@ -12,4 +12,4 @@ Numeração recalculada em 09/12/2026 commit a commit (as antigas 7.x viraram 8.
 veja o topo do CHANGELOG.md e docs/historico-versoes.md.
 """
 
-VERSAO = "9.1.2"
+VERSAO = "9.1.3"

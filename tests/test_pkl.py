@@ -27,6 +27,7 @@ from pkl.pkl import (  # noqa: E402
     checksum,
     descritor_amostra,
     montar_frames,
+    etiqueta_do_especime,
     montar_pedido,
     teste_do_resultado,
     valor_com_virgula,
@@ -175,6 +176,15 @@ class TestFuncoesASTM(unittest.TestCase):
         self.assertEqual(frames[1][1:2], b"2")
         self.assertEqual(proximo, 3)
 
+    def test_etiqueta_do_especime(self) -> None:
+        # Sample ID no 1º componente (modo código de barras)
+        self.assertEqual(etiqueta_do_especime(f"{ETIQUETA}^^0^1^N"), ETIQUETA)
+        # "Receber" da tela Informação LIS: ID Paciente no 2º componente, como lia o PklBridge antigo
+        self.assertEqual(etiqueta_do_especime(f"^{ETIQUETA}^0^1^N"), ETIQUETA)
+        self.assertEqual(etiqueta_do_especime(f"{ETIQUETA}^7^0^1^N"), ETIQUETA)
+        self.assertEqual(etiqueta_do_especime("^^0^1^N"), "")
+        self.assertEqual(etiqueta_do_especime(""), "")
+
     def test_teste_do_resultado(self) -> None:
         self.assertEqual(teste_do_resultado("^^^GGT"), ("", "GGT"))
         self.assertEqual(teste_do_resultado("^^^HEMO^GLI"), ("HEMO", "GLI"))
@@ -304,6 +314,22 @@ class TestPKLBidirecional(BaseTCP):
         self.esperar(lambda: "✓ Pedido da etiqueta" in self.log(analisador))
         self.assertIn(f"✓ Pedido da etiqueta {ETIQUETA} enviado à máquina e confirmado (ACK): GLU (=GLI), TGO.",
                       self.log(analisador))
+
+    def test_pergunta_com_etiqueta_no_segundo_componente(self) -> None:
+        # Q|1|^<etiqueta>^...: o "Receber" da tela Informação LIS (PKL 200, Siqueira Campos, 18/12/2026)
+        self.servidor.consultas[ETIQUETA] = ITENS_CONSULTA
+        analisador, maquina = self.iniciar_maquina()
+        pergunta = [PERGUNTA[0], f"Q|1|^{ETIQUETA}^0^1^N||ALL||||||||O", PERGUNTA[2]]
+
+        self.assertEqual(maquina.transmitir(pergunta), [ACK] * (len(pergunta) + 1))
+        registros, _ = maquina.receber()
+
+        self.assertEqual(registros[1], f"P|1||{ETIQUETA}||Paciente Teste|||M||||||40^Y")
+        self.assertEqual({r.split("|")[2] for r in registros[2:4]}, {f"^{ETIQUETA}^0^1^N"})
+        consulta = parse_qs(urlsplit(self.gets()[0]["caminho"]).query)
+        self.assertEqual(consulta["tag_id"], [ETIQUETA])
+        self.esperar(lambda: "✓ Pedido da etiqueta" in self.log(analisador))
+        self.assertIn(f"Pergunta da máquina (Q): etiqueta {ETIQUETA} (Q.3 = ^{ETIQUETA}^0^1^N).", self.log(analisador))
 
     def test_nak_no_pedido_reenvia_o_mesmo_frame(self) -> None:
         self.servidor.consultas[ETIQUETA] = ITENS_CONSULTA

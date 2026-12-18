@@ -10,6 +10,17 @@ protocolo padrão), MINOR para função nova e PATCH para correção. Merges, do
 recompilações sem mudança de código não sobem a versão. O começo é o commit inicial (1.0.0, 18/05/2026), as antigas
 7.0.0 a 7.9.0 viraram 8.0.0 a 9.0.0 e a tabela commit a commit está em `docs/historico-versoes.md`.
 
+## 9.1.3 - 2026-12-18
+
+PATCH: a PKL volta a achar a etiqueta da pergunta feita pelo **Receber** da tela Informação LIS.
+
+- Nesse fluxo, a PKL 200 manda o ID Paciente digitado no 2º componente do espécime (`Q|1|^181220262843^...`), com o
+  1º (Sample ID) vazio. O leitor só lia o 1º, registrava "etiqueta (vazia: modo S.No)" e respondia sem pedido (visto
+  em Siqueira Campos em 18/12/2026). Agora, com o 1º vazio, vale o 2º, como no PklBridge antigo. O mesmo vale para o
+  `O.3` dos resultados.
+- O log da pergunta mostra o `Q.3` recebido, e o de amostra sem etiqueta mostra o `O.3`, para conferir o formato em
+  campo.
+
 ## 9.1.2 - 2026-12-16
 
 PATCH: a tela "Sobre o Leitor HL7" não mostra mais o endereço do repositório.

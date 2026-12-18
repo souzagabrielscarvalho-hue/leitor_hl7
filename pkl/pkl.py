@@ -129,11 +129,12 @@ def componente(valor: str, indice: int) -> str:
 
 def etiqueta_do_especime(especime: str) -> str:
     """
-    O.3 e Q.3: <Sample ID>^<Sample No>^<disco>^<posição>^<diluente>. Só o
-    Sample ID (código de barras) identifica a amostra no sistema; no modo S.No
-    da máquina ele vem vazio.
+    O.3 e Q.3: <Sample ID>^<Sample No>^<disco>^<posição>^<diluente>. A etiqueta é
+    o Sample ID; quando ele vem vazio, vale o 2º componente. No "Receber" da tela
+    Informação LIS, a PKL 200 manda o ID Paciente digitado nesse 2º componente
+    ("^181220262843^..."), e o PklBridge antigo já lia a etiqueta dali.
     """
-    return componente(especime, 0)
+    return componente(especime, 0) or componente(especime, 1)
 
 
 def teste_do_resultado(id_teste: str) -> Tuple[str, str]:
@@ -425,8 +426,8 @@ class AnalisadorPKL125(BaseAnalisador):
             self._etiqueta = etiqueta_do_especime(especime)
             if not self._etiqueta:
                 logging.error(
-                    f"✗ Amostra nº {componente(especime, 1) or '?'} sem etiqueta: a PPC 125 está no modo "
-                    f"S.No. Use o modo Sample ID (código de barras); os resultados desta amostra ficam de fora."
+                    f"✗ Amostra sem etiqueta (O.3 = {especime or '(vazio)'}): os resultados desta amostra "
+                    f"ficam de fora."
                 )
         elif tipo == "R":
             self._guardar_resultado(campos)
@@ -434,7 +435,7 @@ class AnalisadorPKL125(BaseAnalisador):
             especime = campo(campos, 2)
             etiqueta = etiqueta_do_especime(especime)
             self._perguntas.append((etiqueta, especime))
-            logging.info(f"Pergunta da máquina (Q): etiqueta {etiqueta or '(vazia: modo S.No)'}.")
+            logging.info(f"Pergunta da máquina (Q): etiqueta {etiqueta or '(vazia)'} (Q.3 = {especime or '(vazio)'}).")
         elif tipo == "L":
             self._fechar_mensagem()
 
