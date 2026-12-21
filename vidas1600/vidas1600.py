@@ -203,7 +203,7 @@ class AnalisadorVIDAS1600(BaseAnalisador):
         """
         Detecta mensagem HL7 completa delimitada por SB e EB+CR.
         Filtra mensagens que não são ORU^R01 (ex: QRY, QCK, DSR).
-        Filtra mensagens de calibração/QC (MSH-16 != 0).
+        Filtra mensagens de calibração/QC (MSH-16 preenchido e != 0).
         """
         while SB in buffer and EB in buffer:
             start = buffer.index(SB)
@@ -227,8 +227,9 @@ class AnalisadorVIDAS1600(BaseAnalisador):
                         )
                         continue  # descarta, procura próxima
 
-                    # MSH-16: 0=paciente, 1=calibração, 2=controle
-                    app_ack_type = fields[15] if len(fields) > 15 else "0"
+                    # MSH-16: 0=paciente, 1=calibração, 2=controle.
+                    # Vazio vale 0, como na CA-150 e na URIT-8021A.
+                    app_ack_type = (fields[15].strip() if len(fields) > 15 else "") or "0"
                     if app_ack_type != "0":
                         logging.info(
                             f"Mensagem de calibração/QC ignorada "

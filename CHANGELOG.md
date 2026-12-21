@@ -10,6 +10,14 @@ protocolo padrão), MINOR para função nova e PATCH para correção. Merges, do
 recompilações sem mudança de código não sobem a versão. O começo é o commit inicial (1.0.0, 18/05/2026), as antigas
 7.0.0 a 7.9.0 viraram 8.0.0 a 9.0.0 e a tabela commit a commit está em `docs/historico-versoes.md`.
 
+## 9.1.4 - 2026-12-21
+
+PATCH: a VIDA S1600 não descarta mais o resultado de paciente que chega com o MSH-16 vazio.
+
+- O leitor só aceitava o MSH-16 igual a `0` ou ausente. Vazio, o resultado era tratado como calibração/controle:
+  ficava fora de `gerados/` e a máquina não recebia o ACK. Agora vazio vale `0`, como na CA-150 e na URIT-8021A.
+- Calibração (1) e controle (2) continuam ignorados.
+
 ## 9.1.3 - 2026-12-18
 
 PATCH: a PKL volta a achar a etiqueta da pergunta feita pelo **Receber** da tela Informação LIS.

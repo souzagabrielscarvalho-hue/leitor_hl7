@@ -737,5 +737,32 @@ class TestParsingBH5100(BaseTeste):
         self.assertEqual(resto, "")
 
 
+class TestMSH16VidaS1600(BaseTeste):
+    """MSH-16: 0 ou vazio é paciente; 1 (calibração) e 2 (controle) ficam de fora."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.analisador = self.criar("vidas1600")
+
+    def _mensagem(self, fim_do_msh: str) -> str:
+        return HL7_VIDAS.replace("|2.3.1||||0", "|2.3.1" + fim_do_msh)
+
+    def test_paciente_com_msh16_zero_vazio_ou_ausente_e_aceito(self) -> None:
+        for fim in ("||||0", "||||0||UNICODE", "||||", "|||| ", "||||||UNICODE", ""):
+            with self.subTest(fim_do_msh=fim):
+                mensagem = self._mensagem(fim)
+                recebida, resto = self.analisador.detect_complete_message(mensagem)
+                self.assertEqual(recebida, mensagem)
+                self.assertEqual(resto, "")
+                self.assertIn(b"MSA|AA|1|", self.analisador.generate_ack(recebida))
+
+    def test_calibracao_e_controle_continuam_ignorados(self) -> None:
+        for fim in ("||||1", "||||2||UNICODE"):
+            with self.subTest(fim_do_msh=fim):
+                recebida, resto = self.analisador.detect_complete_message(self._mensagem(fim))
+                self.assertIsNone(recebida)
+                self.assertEqual(resto, "")
+
+
 if __name__ == "__main__":
     unittest.main()
