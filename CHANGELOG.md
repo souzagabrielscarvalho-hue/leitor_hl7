@@ -10,6 +10,17 @@ protocolo padrão), MINOR para função nova e PATCH para correção. Merges, do
 recompilações sem mudança de código não sobem a versão. O começo é o commit inicial (1.0.0, 18/05/2026), as antigas
 7.0.0 a 7.9.0 viraram 8.0.0 a 9.0.0 e a tabela commit a commit está em `docs/historico-versoes.md`.
 
+## 9.1.5 - 2026-12-23
+
+PATCH: a BH5100 e a URIT-5160 convertem o resultado que chega com `*`.
+
+- Com `*` no valor (ex.: WBC `*4.09`, em 10^9/L), a conta falhava e o resultado seguia sem multiplicar por 1000. Agora
+  sai `*4.090`, com o `*` e as flags H/L mantidos. Vale para WBC, plaquetas e os diferenciais absolutos.
+- Os outros campos com `*` (ex.: HGB) voltam a ser arredondados, e o percentual que a máquina não manda é calculado,
+  também com o `*`.
+- Leitura toda zerada com `*` passa a ser tratada como branco/controle, igual à sem `*`.
+- Valor só de asteriscos (`*****`) continua como veio. Resultados já gravados no lab-apoio não mudam.
+
 ## 9.1.4 - 2026-12-21
 
 PATCH: a VIDA S1600 não descarta mais o resultado de paciente que chega com o MSH-16 vazio.

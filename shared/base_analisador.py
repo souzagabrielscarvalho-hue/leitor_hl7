@@ -131,6 +131,22 @@ def format_thousands(value_str: str) -> str:
     return formatted + suffix
 
 
+def separar_marcas(valor: str) -> Tuple[str, str, str]:
+    """
+    Separa as marcas do número de um resultado de hemograma: '*' no início ou
+    no fim e as flags H/L no fim. Devolve (prefixo, número, sufixo).
+    Ex.: '*4.09L' → ('*', '4.09', 'L'); '224*' → ('', '224', '*')
+
+    Só separa; quem chama faz a conta com o número e recoloca as marcas. Sem
+    número (ex.: '*****L'), a parte do meio volta vazia e o float() falha.
+    """
+    texto = (valor or "").strip()
+    sem_prefixo = texto.lstrip("*")
+    prefixo = texto[:len(texto) - len(sem_prefixo)]
+    numero = sem_prefixo.rstrip("*HL")
+    return prefixo, numero.strip(), sem_prefixo[len(numero):]
+
+
 def extrair_imagens_de_hl7_com_metadados(
     conteudo_hl7: str,
     pasta_destino: str,

@@ -24,7 +24,12 @@ from typing import Any, Dict, List, Optional, Tuple
 # Adiciona raiz do projeto ao path para importar shared
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from shared import base_analisador
-from shared.base_analisador import BaseAnalisador, format_thousands, extrair_imagens_de_hl7_com_metadados
+from shared.base_analisador import (
+    BaseAnalisador,
+    format_thousands,
+    separar_marcas,
+    extrair_imagens_de_hl7_com_metadados,
+)
 from shared.exam_images_uploader import ExamImageUploader
 
 # ═══════════════════════════════════════════════════════════
@@ -163,52 +168,41 @@ def _parse_obx_segments(segments: List[str]) -> Dict[str, str]:
 
 
 def _calcular_percentual(valor_abs: str, wbc_val: str) -> Optional[str]:
-    """Calcula percentual = (absoluto / WBC) * 100."""
+    """
+    Calcula percentual = (absoluto / WBC) * 100, com as marcas do absoluto.
+    Se só o WBC tem '*', o percentual também leva: ele depende do WBC.
+    """
+    prefixo, v, sufixo = separar_marcas(valor_abs)
+    prefixo_wbc, w, sufixo_wbc = separar_marcas(wbc_val)
+    if '*' not in prefixo + sufixo and '*' in prefixo_wbc + sufixo_wbc:
+        prefixo = '*'
     try:
-        flag = ''
-        v = valor_abs
-        if v and v[-1] in ('H', 'L'):
-            flag = v[-1]
-            v = v[:-1]
-
-        w = wbc_val
-        if w and w[-1] in ('H', 'L'):
-            w = w[:-1]
-
         abs_f = float(v)
         wbc_f = float(w)
         if wbc_f == 0:
             return None
-        return f"{(abs_f / wbc_f) * 100}{flag}"
+        return f"{prefixo}{(abs_f / wbc_f) * 100}{sufixo}"
     except (ValueError, TypeError):
         return None
 
 
 def _multiplicar_por_1000(valor_com_flag: str) -> str:
-    """Multiplica valor por 1000, preservando flag."""
-    flag = ''
-    v = valor_com_flag
-    if v and v[-1] in ('H', 'L'):
-        flag = v[-1]
-        v = v[:-1]
+    """Multiplica o valor por 1000, preservando as marcas (*, H e L)."""
+    prefixo, numero, sufixo = separar_marcas(valor_com_flag)
     try:
-        return f"{round(float(v) * 1000, 4)}{flag}"
+        return f"{prefixo}{round(float(numero) * 1000, 4)}{sufixo}"
     except (ValueError, TypeError):
         return valor_com_flag
 
 
 def _arredondar_e_formatar(valor_com_flag: str, nome_campo: str) -> str:
     """Arredonda para 1 casa decimal e aplica format_thousands em absolutos."""
-    flag = ''
-    v = valor_com_flag
-    if v and v[-1] in ('H', 'L'):
-        flag = v[-1]
-        v = v[:-1]
+    prefixo, numero, sufixo = separar_marcas(valor_com_flag)
     try:
-        arredondado = str(round(float(v), 1))
+        arredondado = str(round(float(numero), 1))
         if nome_campo in CAMPOS_ABSOLUTOS:
             arredondado = format_thousands(arredondado)
-        return f"{arredondado}{flag}"
+        return f"{prefixo}{arredondado}{sufixo}"
     except (ValueError, TypeError):
         return valor_com_flag
 
@@ -700,11 +694,8 @@ class AnalisadorBH5100(BaseAnalisador):
 
 def _valor_zerado(valor_com_flag: str) -> bool:
     """Verifica se um valor (com possível flag) é zero."""
-    v = valor_com_flag
-    if v and v[-1] in ('H', 'L'):
-        v = v[:-1]
     try:
-        return float(v) == 0.0
+        return float(separar_marcas(valor_com_flag)[1]) == 0.0
     except (ValueError, TypeError):
         return False
 
