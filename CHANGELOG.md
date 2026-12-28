@@ -10,6 +10,17 @@ protocolo padrão), MINOR para função nova e PATCH para correção. Merges, do
 recompilações sem mudança de código não sobem a versão. O começo é o commit inicial (1.0.0, 18/05/2026), as antigas
 7.0.0 a 7.9.0 viraram 8.0.0 a 9.0.0 e a tabela commit a commit está em `docs/historico-versoes.md`.
 
+## 9.2.0 - 2026-12-28
+
+MINOR: a atualização pelo painel reinicia as máquinas em execução.
+
+- Depois de instalar, o painel reabre sozinho na versão nova e reinicia as máquinas que estavam abertas; as paradas
+  continuam paradas. O que estiver em `gerados/` é enviado em seguida. Vale já na atualização para esta versão. Se
+  alguma não reiniciar, o painel avisa qual e por quê.
+- Corrigida a causa do erro `Could not find a suitable TLS CA certificate bundle`: a máquina usava a pasta temporária
+  (`_MEI...`) do painel, apagada quando ele fechava, e deixava de enviar. Agora cada máquina tem a sua.
+- Parar uma máquina encerra o programa e o carregador do `.exe`, que agora são dois processos.
+
 ## 9.1.6 - 2026-12-28
 
 PATCH: todas as máquinas enviam o decimal com vírgula.

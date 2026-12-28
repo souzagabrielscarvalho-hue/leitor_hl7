@@ -13,8 +13,9 @@ Atualização do leitor pelas releases do GitHub (sem nada de interface).
 O anexo da release continua se chamando leitor.exe: é o nome que os painéis já
 instalados procuram. A versão só entra no nome do arquivo gravado no disco.
 
-Nada acontece sem o usuário pedir. As máquinas abertas continuam rodando na
-versão anterior até serem reiniciadas. Cada passo vai para o log do painel.
+Nada acontece sem o usuário pedir. Depois de instalar, o painel reabre sozinho na
+versão nova (--apos-atualizar) e reinicia as máquinas que estavam em execução
+(Painel.reiniciar_apos_atualizar). Cada passo vai para o log do painel.
 """
 
 import hashlib

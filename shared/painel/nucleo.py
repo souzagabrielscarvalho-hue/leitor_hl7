@@ -415,6 +415,32 @@ class Painel:
                 return r
         return self.gerenciador.iniciar(maquina_id)
 
+    def _aberta(self, maquina_id: str, tentativas: int = 3) -> bool:
+        """Em execução? Tenta mais de uma vez: uma máquina ocupada pode demorar a responder o /health."""
+        return any(self.gerenciador.estado(maquina_id)["estado"] in ABERTA for _ in range(tentativas))
+
+    def reiniciar_apos_atualizar(self) -> List[Dict[str, Any]]:
+        """
+        Painel reaberto pela atualização: reinicia na versão nova as máquinas que
+        ficaram abertas na anterior. As paradas continuam paradas. O que estiver em
+        gerados/ é enviado quando a máquina reabre.
+        """
+        resultados = []
+        for mid in self.adicionadas():
+            titulo = maquinas.obter(mid).titulo
+            if not self._aberta(mid):
+                logging.info(f"Atualização: {titulo} estava parada; continua parada.")
+                continue
+            # Confere antes de parar: sem config válido, ela não abriria de novo.
+            pronta, motivo = config.pronta(mid, self.pasta_de(mid))
+            r = self.reiniciar(mid) if pronta else {"ok": False, "mensagem": motivo}
+            if r["ok"]:
+                logging.info(f"✓ Atualização: {titulo} reiniciada na versão {VERSAO}.")
+            else:
+                logging.error(f"✗ Atualização: {titulo} não reiniciada ({r.get('mensagem')}).")
+            resultados.append({"id": mid, "titulo": titulo, **r})
+        return resultados
+
     # ── LOG E PORTAS ────────────────────────────────────────
 
     def log(self, maquina_id: str, quantidade: int = 500) -> Dict[str, Any]:

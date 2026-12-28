@@ -9,13 +9,17 @@ import subprocess
 import sys
 from typing import Any, Callable, Dict, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from shared.painel import atualizacao, tema
+from shared.painel.processos import ambiente_isolado
 from shared.versao import VERSAO
+
+# Tempo para ler o aviso antes de o painel reabrir sozinho na versão nova.
+ESPERA_PARA_REABRIR_MS = 3000
 
 
 def reabrir_programa() -> bool:
@@ -25,7 +29,8 @@ def reabrir_programa() -> bool:
         if sys.platform.startswith("win"):
             flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
         # Depois de instalar, o .exe novo tem outro nome ("leitor v8.0.0.exe").
-        subprocess.Popen([atualizacao.exe_para_reabrir(), "--apos-atualizar"], close_fds=True, creationflags=flags)
+        subprocess.Popen([atualizacao.exe_para_reabrir(), "--apos-atualizar"], close_fds=True, creationflags=flags,
+                         env=ambiente_isolado())
         logging.info("✓ Painel reaberto na versão nova.")
         return True
     except OSError as e:
@@ -48,6 +53,7 @@ class DialogoVersao(QDialog):
         self.ponte, self.c = ponte, c
         self.ao_reiniciar = ao_reiniciar
         self.info: Dict[str, Any] = {}
+        self._reabrindo = False
         self.setWindowTitle("Sobre o Leitor HL7")
         self.setMinimumSize(640, 560)
 
@@ -142,6 +148,8 @@ class DialogoVersao(QDialog):
             self.situacao.setText(self.situacao.text() + "<br>Executando pelo código-fonte: a troca automática só "
                                   "funciona no leitor.exe.")
         else:
+            self.situacao.setText(self.situacao.text() + "<br>Ao terminar, o painel reabre sozinho e reinicia as "
+                                  "máquinas em execução. Atualize quando nenhuma estiver passando exames.")
             self.bt_baixar.show()
 
     # ── baixar e instalar ──────────────────────────────────
@@ -186,11 +194,20 @@ class DialogoVersao(QDialog):
         self.bt_baixar.hide()
         self.bt_reiniciar.show()
         self.situacao.setText(
-            f"<span style='color:{c['ok']}'>✓</span> Versão <b>{self.info['versao']}</b> instalada. Reabra o painel "
-            f"para usá-la. As máquinas em execução continuam na versão {VERSAO} até serem reiniciadas "
-            f"(o que estiver em gerados/ é enviado ao reabrir)."
+            f"<span style='color:{c['ok']}'>✓</span> Versão <b>{self.info['versao']}</b> instalada. O painel vai "
+            f"reabrir e reiniciar as máquinas em execução. Os exames que estiverem aguardando são enviados em seguida."
         )
+        # Não espera o clique: na versão antiga, a máquina pode parar de enviar quando o painel fecha.
+        QTimer.singleShot(ESPERA_PARA_REABRIR_MS, self._reiniciar)
 
     def _reiniciar(self) -> None:
+        if self._reabrindo:
+            return  # clique no botão junto com o tempo
+        self._reabrindo = True
+        # Se não conseguir reabrir, o botão volta a valer.
+        QTimer.singleShot(ESPERA_PARA_REABRIR_MS, self._liberar_reabrir)
         if self.ao_reiniciar:
             self.ao_reiniciar()
+
+    def _liberar_reabrir(self) -> None:
+        self._reabrindo = False

@@ -267,6 +267,9 @@ def rodar_painel(apos_atualizar: bool = False, ao_ligar: bool = False) -> int:
         atual["janela"].iniciar_ao_ligar()
     else:
         atual["janela"].show()
+        if apos_atualizar:
+            # As máquinas abertas pela versão anterior passam para a nova.
+            atual["janela"].reiniciar_apos_atualizar()
     codigo = app.exec()
     servidor.close()
     logging.shutdown()

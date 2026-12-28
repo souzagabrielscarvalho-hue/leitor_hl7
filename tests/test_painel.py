@@ -332,6 +332,33 @@ class TestGerenciador(ComPastas):
         self.assertEqual(self.g.estado("ca150")["estado"], "parada")
         self.assertFalse(self.g.parar("ca150")["ok"])
 
+    def test_maquina_abre_com_pasta_temporaria_propria(self):
+        # Sem a variável, o .exe usa a _MEI do painel, apagada quando ele fecha.
+        config.salvar("ca150", valores_ca150(), self.pasta)
+        self.comando = [sys.executable, "-c", "import os; print(os.environ.get('PYINSTALLER_RESET_ENVIRONMENT'), "
+                        f"os.environ.get('{VARIAVEL_PASTA_CONFIG}'))"]
+        self.assertTrue(self.g.iniciar("ca150")["ok"])
+        self.g._processos["ca150"].wait(timeout=10)
+        self.assertEqual(ler(self.g.arquivo_saida("ca150")).strip(), f"1 {self.pasta}")
+
+    def test_parar_encerra_o_programa_e_nao_so_o_carregador(self):
+        # Como no .exe: o processo aberto (carregador) espera o programa, que é filho dele.
+        config.salvar("ca150", valores_ca150(), self.pasta)
+        self.comando = [sys.executable, "-c", "import subprocess, sys; p = subprocess.Popen([sys.executable, '-c', "
+                        "'import time; time.sleep(30)']); print(p.pid, flush=True); p.wait()"]
+        self.assertTrue(self.g.iniciar("ca150")["ok"])
+        limite = time.time() + 10
+        while not ler(self.g.arquivo_saida("ca150")).strip() and time.time() < limite:
+            time.sleep(0.05)
+        programa = int(ler(self.g.arquivo_saida("ca150")))
+        carregador = self.g._processos["ca150"]
+        respostas = [{"pid": programa}]
+        with mock.patch.object(processos, "health", side_effect=lambda *a, **k: respostas.pop() if respostas else None), \
+                mock.patch.object(processos, "_encerrar_pid", side_effect=processos._encerrar_pid) as encerrar:
+            self.assertTrue(self.g.parar("ca150")["ok"])
+        encerrar.assert_called_once_with(programa)
+        self.assertIsNotNone(carregador.poll())
+
     def test_explica_a_saida_pela_queda(self):
         config.salvar("ca150", valores_ca150(), self.pasta)
         self.comando = [sys.executable, "-c", "import sys; print('saindo'); sys.exit(1)"]
@@ -743,6 +770,42 @@ class TestRaizEInicio(ComPastas):
         with mock.patch.object(inicializacao, "suportado", return_value=False):
             self.assertFalse(inicializacao.estado(self.exe)["suportado"])
             self.assertFalse(inicializacao.definir(True, self.exe)["ok"])
+
+    def test_apos_atualizar_reinicia_so_as_que_estavam_abertas(self):
+        for mid in ("ca150", "bh5100", "vidas1600", "pkl"):
+            self.adicionar(mid)
+        # VIDAS aberta, mas sem credencial: não abriria de novo, então não é parada.
+        caminho = config.caminho_config("vidas1600", self.pasta)
+        dados = json.loads(ler(caminho))
+        dados["franchise_credential_id"] = ""
+        with open(caminho, "w", encoding="utf-8") as f:
+            json.dump(dados, f)
+        g = self.painel.gerenciador
+        abertas = {"ca150": "rodando", "vidas1600": "rodando", "pkl": "rodando"}
+        ordem = []
+
+        def parar(mid):
+            ordem.append(("parar", mid))
+            return {"ok": False, "mensagem": "sem PID"} if mid == "pkl" else {"ok": True}
+
+        def iniciar(mid):
+            ordem.append(("iniciar", mid))
+            return {"ok": True, "pid": 1}
+
+        with mock.patch.object(g, "estado", side_effect=lambda m: {"estado": abertas.get(m, "parada")}), \
+                mock.patch.object(g, "parar", side_effect=parar), mock.patch.object(g, "iniciar", side_effect=iniciar):
+            resultados = self.painel.reiniciar_apos_atualizar()
+        self.assertEqual({r["id"]: r["ok"] for r in resultados}, {"ca150": True, "vidas1600": False, "pkl": False})
+        self.assertEqual(sorted(ordem), [("iniciar", "ca150"), ("parar", "ca150"), ("parar", "pkl")])
+        self.assertLess(ordem.index(("parar", "ca150")), ordem.index(("iniciar", "ca150")))
+
+    def test_apos_atualizar_insiste_se_o_health_demorar(self):
+        self.adicionar("ca150")
+        estados = [{"estado": "parada"}, {"estado": "rodando"}]
+        with mock.patch.object(self.painel.gerenciador, "estado", side_effect=estados), \
+                mock.patch.object(self.painel, "reiniciar", return_value={"ok": True}) as reiniciar:
+            self.painel.reiniciar_apos_atualizar()
+        reiniciar.assert_called_once_with("ca150")
 
     def test_iniciar_ao_ligar_so_as_marcadas_e_prontas(self):
         self.adicionar("ca150")
@@ -1430,6 +1493,37 @@ class TestJanelaQt(ComPastas):
         self.addCleanup(d.deleteLater)
         self.assertFalse(d.bt_entrar.isEnabled())
         self.assertIn("sem senha mestra", d.erro.text())
+
+    def test_instalada_a_versao_o_painel_reabre_sozinho(self):
+        from shared.painel import janela_versao
+        chamadas = []
+        d = janela_versao.DialogoVersao(self.janela, self.janela.ponte, self.janela.c, "", lambda: chamadas.append(1))
+        self.addCleanup(d.close)
+        d.info = {"versao": "99.0.0"}
+        with mock.patch.object(janela_versao, "ESPERA_PARA_REABRIR_MS", 50):
+            d._instalado({"ok": False, "mensagem": "falhou"})
+            self.assertFalse(d.bt_reiniciar.isVisibleTo(d))
+            d._instalado({"ok": True})
+            d.bt_reiniciar.click()  # clique junto com o tempo: reabre uma vez só
+            self.assertEqual(chamadas, [1])
+
+    def test_reabrir_usa_pasta_temporaria_propria(self):
+        from shared.painel import janela_versao
+        with mock.patch.object(janela_versao.subprocess, "Popen") as popen:
+            self.assertTrue(janela_versao.reabrir_programa())
+        self.assertIn("--apos-atualizar", popen.call_args[0][0])
+        self.assertEqual(popen.call_args[1]["env"]["PYINSTALLER_RESET_ENVIRONMENT"], "1")
+
+    def test_apos_atualizar_avisa_a_maquina_que_nao_reiniciou(self):
+        from shared.painel import janela
+        retorno = [{"id": "ca150", "titulo": "CA-150", "ok": True},
+                   {"id": "pkl", "titulo": "PKL", "ok": False, "mensagem": "sem PID"}]
+        with mock.patch.object(self.painel, "reiniciar_apos_atualizar", return_value=retorno), \
+                mock.patch.object(janela.QMessageBox, "warning") as aviso:
+            self.janela.reiniciar_apos_atualizar()
+            self.esperar(lambda: aviso.called)
+        self.assertIn("PKL: sem PID", aviso.call_args[0][2])
+        self.assertNotIn("CA-150", aviso.call_args[0][2])
 
     def test_marcar_iniciar_ao_ligar_pela_janela(self):
         self.adicionar("ca150")

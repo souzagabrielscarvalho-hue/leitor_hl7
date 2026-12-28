@@ -79,6 +79,31 @@ def _encerrar_pid(pid: int) -> None:
     os.kill(pid, signal.SIGTERM)
 
 
+def _encerrar_arvore(proc: subprocess.Popen) -> None:
+    """Encerra o processo e os filhos dele (no .exe, o programa é filho do carregador do PyInstaller)."""
+    if sys.platform.startswith("win"):
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW, timeout=TEMPO_PARA_PARAR,
+            )
+        except (OSError, subprocess.SubprocessError) as e:
+            logging.warning(f"⚠ taskkill do PID {proc.pid} falhou: {e}")
+    if proc.poll() is None:
+        proc.terminate()
+
+
+def ambiente_isolado(**extras: str) -> Dict[str, str]:
+    """
+    Ambiente para abrir outro leitor.exe com a pasta temporária (_MEI...) só
+    dele. Sem isso, o PyInstaller faz o processo novo usar a pasta do painel,
+    que é apagada quando o painel fecha: a máquina continua recebendo, mas
+    perde o certifi/cacert.pem e não envia mais nada.
+    """
+    return {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1", **extras}
+
+
 class Gerenciador:
     """
     Args:
@@ -174,7 +199,7 @@ class Gerenciador:
                         creationflags=flags,
                         close_fds=True,
                         # A máquina lê o config da pasta escolhida para ela.
-                        env={**os.environ, VARIAVEL_PASTA_CONFIG: pasta},
+                        env=ambiente_isolado(**{VARIAVEL_PASTA_CONFIG: pasta}),
                     )
             except OSError as e:
                 logging.error(f"✗ {titulo} não iniciada: {e} (comando: {comando})")
@@ -190,8 +215,18 @@ class Gerenciador:
         with self._lock:
             proc = self._processos.get(maquina_id)
             if proc is not None and proc.poll() is None:
-                pid = proc.pid
-                proc.terminate()
+                # No .exe, proc é o carregador e o programa é filho dele: encerra o
+                # programa (PID do health) e o carregador sai sozinho, apagando a _MEI.
+                programa = (health(maquina_id) or {}).get("pid")
+                pid = programa if isinstance(programa, int) else proc.pid
+                try:
+                    if pid == proc.pid:
+                        _encerrar_arvore(proc)
+                    else:
+                        _encerrar_pid(pid)
+                except OSError as e:
+                    logging.warning(f"⚠ {titulo}: PID {pid} não encerrado ({e}); encerrando o processo todo.")
+                    _encerrar_arvore(proc)
                 try:
                     proc.wait(timeout=TEMPO_PARA_PARAR)
                 except subprocess.TimeoutExpired:

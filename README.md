@@ -126,7 +126,8 @@ continuam existindo e funcionando como antes.
 - **Versão e atualização:** clique na versão (canto inferior direito) → "Sobre esta versão" ou "Verificar
   atualização". A versão nova vem da última release de `souzagabrielscarvalho-hue/leitor_hl7` (tag `vX.Y.Z`, anexo
   `leitor.exe`); o download é conferido pelo SHA-256 que o GitHub publica, o atual fica como `leitor.exe.anterior` e o
-  painel reabre na versão nova. As máquinas abertas seguem na versão anterior até serem reiniciadas.
+  painel reabre sozinho na versão nova e reinicia as máquinas que estavam em execução (as paradas continuam paradas).
+  Atualize quando nenhuma máquina estiver passando exames.
 
 ### Senha mestra
 

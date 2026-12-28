@@ -2631,6 +2631,28 @@ class JanelaPrincipal(QMainWindow):
 
         self.ponte.executar(self.painel.iniciar_ao_ligar, pronto)
 
+    def reiniciar_apos_atualizar(self) -> None:
+        """Reaberto pela atualização (--apos-atualizar): reinicia as máquinas que estavam em execução."""
+        self.st_painel.setText("Atualização: reiniciando as máquinas em execução…")
+
+        def pronto(resultados: Any) -> None:
+            self.atualizar()
+            if not isinstance(resultados, list):
+                falhas = ["Não foi possível reiniciar as máquinas. Reinicie cada uma pelo painel."]
+            else:
+                falhas = [f"{r['titulo']}: {r.get('mensagem', 'falhou')}" for r in resultados if not r.get("ok")]
+            if falhas:
+                self.st_painel.setText(f"<span style='color:{self.c['erro']}'>●</span> Atualização: há máquinas não reiniciadas")
+                QMessageBox.warning(self, "Máquinas não reiniciadas",
+                                    "Depois da atualização, reinicie pelo painel:\n\n" + "\n".join(falhas))
+            elif resultados:
+                nomes = ", ".join(r["titulo"] for r in resultados)
+                self.st_painel.setText(f"<span style='color:{self.c['ok']}'>●</span> Atualização: reiniciadas {nomes}")
+            else:
+                self.st_painel.setText("Atualização concluída: nenhuma máquina estava em execução")
+
+        self.ponte.executar(self.painel.reiniciar_apos_atualizar, pronto)
+
     def trocar_tema(self, valor: str) -> None:
         if valor == self.painel.preferencia("tema"):
             return
