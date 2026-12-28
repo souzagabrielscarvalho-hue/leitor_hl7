@@ -12,7 +12,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 # Adiciona raiz do projeto ao path para importar shared
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from shared.base_analisador import BaseAnalisador, format_thousands as _base_format_thousands
+from shared.base_analisador import (
+    BaseAnalisador,
+    format_thousands as _base_format_thousands,
+    valor_com_virgula,
+)
 
 # ═══════════════════════════════════════════════════════════
 # CONSTANTES DE PROTOCOLO
@@ -45,7 +49,8 @@ def multiply_by_1000(raw_value: str) -> str:
 
     try:
         value = float(trimmed)
-        result = value * 1000
+        # O round tira a sobra do ponto flutuante (1.005 * 1000 = 1004.9999999999999).
+        result = round(value * 1000, 4)
         if result == int(result):
             formatted = str(int(result))
         else:
@@ -81,7 +86,7 @@ def format_thousands_mek(raw_value: str) -> str:
             int_value = int(value)
         else:
             prefix = "*" if has_asterisk_prefix else ""
-            return f"{prefix}{trimmed}{suffix}"
+            return f"{prefix}{_base_format_thousands(trimmed)}{suffix}"
 
         if int_value > 999:
             str_val = str(int_value)
@@ -127,27 +132,27 @@ def create_initialization_file(data_received: str, gerados_dir: str) -> bool:
         formated_file = {
             "FileName": corrected_barcode,
             "WBC": format_thousands_mek(multiply_by_1000(data[1])),
-            "LY_Percent": data[2],
-            "MO_Percent": data[3],
-            "NE_Percent": data[4],
-            "EO_Percent": data[5],
-            "BA_Percent": data[6],
+            "LY_Percent": valor_com_virgula(data[2]),
+            "MO_Percent": valor_com_virgula(data[3]),
+            "NE_Percent": valor_com_virgula(data[4]),
+            "EO_Percent": valor_com_virgula(data[5]),
+            "BA_Percent": valor_com_virgula(data[6]),
             "LY": format_thousands_mek(multiply_by_1000(data[7])),
             "MO": format_thousands_mek(multiply_by_1000(data[8])),
             "NE": format_thousands_mek(multiply_by_1000(data[9])),
             "EO": format_thousands_mek(multiply_by_1000(data[10])),
             "BA": format_thousands_mek(multiply_by_1000(data[11])),
-            "RBC": data[12],
-            "HGB": data[13],
-            "HCT": data[14],
-            "MCV": data[15],
-            "MCH": data[16],
-            "MCHC": data[17],
-            "RDW": data[18],
+            "RBC": valor_com_virgula(data[12]),
+            "HGB": valor_com_virgula(data[13]),
+            "HCT": valor_com_virgula(data[14]),
+            "MCV": valor_com_virgula(data[15]),
+            "MCH": valor_com_virgula(data[16]),
+            "MCHC": valor_com_virgula(data[17]),
+            "RDW": valor_com_virgula(data[18]),
             "PLT": format_thousands_mek(multiply_by_1000(data[19])),
-            "PCT": data[20],
-            "MPV": data[21],
-            "PDW": data[22],
+            "PCT": valor_com_virgula(data[20]),
+            "MPV": valor_com_virgula(data[21]),
+            "PDW": valor_com_virgula(data[22]),
         }
 
         return _save_formatted_file(formated_file, gerados_dir)

@@ -10,6 +10,20 @@ protocolo padrão), MINOR para função nova e PATCH para correção. Merges, do
 recompilações sem mudança de código não sobem a versão. O começo é o commit inicial (1.0.0, 18/05/2026), as antigas
 7.0.0 a 7.9.0 viraram 8.0.0 a 9.0.0 e a tabela commit a commit está em `docs/historico-versoes.md`.
 
+## 9.1.6 - 2026-12-28
+
+PATCH: todas as máquinas enviam o decimal com vírgula.
+
+- BH5100, URIT-5160, MEK7300, CA-150 e VIDA S1600 ainda mandavam ponto (ex.: `182.4`). No Vida, ponto é separador de
+  milhar: um resultado com três casas, como `1.012`, seria lido como 1012. Agora sai `182,4` e `1,012`, com `*`, `<` e
+  H/L mantidos. As contagens absolutas do hemograma continuam com ponto de milhar (`4.090`).
+- BH5100 e URIT-5160 não arredondam mais para 1 casa: vão todas as casas que a máquina mandou (`*13.44L` sai
+  `*13,44L`, antes `*13.4L`; PCT `0.184` saía `0.2`). Só o percentual calculado pelo leitor, quando a máquina não o
+  manda, tem 1 casa.
+- Contagem com sobra decimal sai `4.090,5` (antes `4.090.5`).
+- MEK7300: a multiplicação por 1000 não deixa mais sobra de ponto flutuante (1.005 virava 1004.9999999999999).
+- Resultados já gravados no lab-apoio não mudam.
+
 ## 9.1.5 - 2026-12-23
 
 PATCH: a BH5100 e a URIT-5160 convertem o resultado que chega com `*`.

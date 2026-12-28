@@ -77,11 +77,11 @@ class TestMarcasNoHemograma(unittest.TestCase):
                 self.assertEqual(campos["PLT"], "*224.000")
                 self.assertEqual(campos["NE"], "*2.510")
 
-    def test_demais_campos_so_arredondam(self):
+    def test_demais_campos_mantem_as_casas_da_maquina(self):
         for maquina in MAQUINAS:
             with self.subTest(maquina=maquina.MACHINE_NAME):
                 campos = maquina.parse_hl7_to_dict(oru(("HGB", "*13.44", "L")))
-                self.assertEqual(campos["HGB"], "*13.4L")
+                self.assertEqual(campos["HGB"], "*13,44L")
 
     def test_valor_sem_numero_continua_como_veio(self):
         for maquina in MAQUINAS:
@@ -91,8 +91,8 @@ class TestMarcasNoHemograma(unittest.TestCase):
                 self.assertNotIn("LY_Percent", campos)
 
     def test_percentual_calculado_leva_o_asterisco(self):
-        casos = [("*4.00", "1.00", "*25.0"), ("4.00", "*1.00", "*25.0"), ("*4.00", "*1.00", "*25.0"),
-                 ("4.00", "1.00", "25.0")]
+        casos = [("*4.00", "1.00", "*25,0"), ("4.00", "*1.00", "*25,0"), ("*4.00", "*1.00", "*25,0"),
+                 ("4.00", "1.00", "25,0")]
         for maquina in MAQUINAS:
             for wbc, lym, esperado in casos:
                 with self.subTest(maquina=maquina.MACHINE_NAME, wbc=wbc, lym=lym):
@@ -102,7 +102,7 @@ class TestMarcasNoHemograma(unittest.TestCase):
     def test_zero_com_asterisco_e_zero(self):
         for maquina in MAQUINAS:
             with self.subTest(maquina=maquina.MACHINE_NAME):
-                self.assertTrue(maquina._valor_zerado("*0.0L"))
+                self.assertTrue(maquina._valor_zerado("*0,0L"))
                 self.assertFalse(maquina._valor_zerado("*4.090"))
                 self.assertFalse(maquina._valor_zerado("*****L"))
 

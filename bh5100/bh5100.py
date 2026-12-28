@@ -28,6 +28,7 @@ from shared.base_analisador import (
     BaseAnalisador,
     format_thousands,
     separar_marcas,
+    valor_com_virgula,
     extrair_imagens_de_hl7_com_metadados,
 )
 from shared.exam_images_uploader import ExamImageUploader
@@ -169,7 +170,7 @@ def _parse_obx_segments(segments: List[str]) -> Dict[str, str]:
 
 def _calcular_percentual(valor_abs: str, wbc_val: str) -> Optional[str]:
     """
-    Calcula percentual = (absoluto / WBC) * 100, com as marcas do absoluto.
+    Calcula percentual = (absoluto / WBC) * 100, com 1 casa e as marcas do absoluto.
     Se só o WBC tem '*', o percentual também leva: ele depende do WBC.
     """
     prefixo, v, sufixo = separar_marcas(valor_abs)
@@ -181,7 +182,7 @@ def _calcular_percentual(valor_abs: str, wbc_val: str) -> Optional[str]:
         wbc_f = float(w)
         if wbc_f == 0:
             return None
-        return f"{prefixo}{(abs_f / wbc_f) * 100}{sufixo}"
+        return f"{prefixo}{round((abs_f / wbc_f) * 100, 1)}{sufixo}"
     except (ValueError, TypeError):
         return None
 
@@ -195,20 +196,18 @@ def _multiplicar_por_1000(valor_com_flag: str) -> str:
         return valor_com_flag
 
 
-def _arredondar_e_formatar(valor_com_flag: str, nome_campo: str) -> str:
-    """Arredonda para 1 casa decimal e aplica format_thousands em absolutos."""
-    prefixo, numero, sufixo = separar_marcas(valor_com_flag)
-    try:
-        arredondado = str(round(float(numero), 1))
-        if nome_campo in CAMPOS_ABSOLUTOS:
-            arredondado = format_thousands(arredondado)
-        return f"{prefixo}{arredondado}{sufixo}"
-    except (ValueError, TypeError):
-        return valor_com_flag
+def _formatar(valor_com_flag: str, nome_campo: str) -> str:
+    """
+    Ponto de milhar nas contagens absolutas e vírgula decimal nos demais, com
+    todas as casas que a máquina mandou (*13.44L → *13,44L) e as marcas.
+    """
+    if nome_campo in CAMPOS_ABSOLUTOS:
+        return format_thousands(valor_com_flag)
+    return valor_com_virgula(valor_com_flag)
 
 
 def _processar_resultados(resultados: Dict[str, str]) -> Dict[str, str]:
-    """Aplica cálculos de percentuais, multiplicação e arredondamento."""
+    """Aplica cálculo de percentuais, multiplicação e formatação."""
     wbc_original = resultados.get('WBC')
 
     # Calcular percentuais ausentes
@@ -224,9 +223,9 @@ def _processar_resultados(resultados: Dict[str, str]) -> Dict[str, str]:
         if campo in resultados:
             resultados[campo] = _multiplicar_por_1000(resultados[campo])
 
-    # Arredondar e formatar
+    # Formatar (sem arredondar)
     for nome in list(resultados):
-        resultados[nome] = _arredondar_e_formatar(resultados[nome], nome)
+        resultados[nome] = _formatar(resultados[nome], nome)
 
     return resultados
 
@@ -695,7 +694,7 @@ class AnalisadorBH5100(BaseAnalisador):
 def _valor_zerado(valor_com_flag: str) -> bool:
     """Verifica se um valor (com possível flag) é zero."""
     try:
-        return float(separar_marcas(valor_com_flag)[1]) == 0.0
+        return float(separar_marcas(valor_com_flag)[1].replace(',', '.')) == 0.0
     except (ValueError, TypeError):
         return False
 

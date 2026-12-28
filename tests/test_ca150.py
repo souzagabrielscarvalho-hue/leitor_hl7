@@ -190,7 +190,7 @@ class TestMensagens(BaseCA150):
         self.assertEqual(payload["tag_id"], "Barcode001")
         codigos = [r["code"] for r in payload["results"]]
         self.assertEqual(codigos, ["ALB", "DB", "ALP", "TB", "TP", "AST", "ALT", "GLB", "IBIL"])
-        self.assertEqual(payload["results"][0], {"code": "ALB", "value": "0.0", "unit": "g/L"})
+        self.assertEqual(payload["results"][0], {"code": "ALB", "value": "0,0", "unit": "g/L"})
 
     def test_detecta_mensagens_em_sequencia_e_descarta_lixo(self) -> None:
         analisador = self.criar()

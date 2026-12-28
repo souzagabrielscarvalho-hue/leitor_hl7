@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 # Adiciona raiz do projeto ao path para importar shared
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from shared.base_analisador import BaseAnalisador, extrair_imagens_de_hl7
+from shared.base_analisador import BaseAnalisador, extrair_imagens_de_hl7, valor_com_virgula
 
 # ═══════════════════════════════════════════════════════════
 # CONSTANTES DE PROTOCOLO HL7/MLLP
@@ -116,7 +116,7 @@ def parse_hl7_to_dict(hl7_message: str) -> dict:
 
             abnormal_flag = fields[8].strip() if len(fields) > 8 and fields[8] else ""
             flag = abnormal_flag if abnormal_flag and abnormal_flag != 'N' else ''
-            result_value = f"{value}{flag}" if flag else value
+            result_value = valor_com_virgula(f"{value}{flag}")
 
             raw_tests[key] = result_value
             result[key] = result_value
@@ -177,7 +177,7 @@ def parse_hl7_to_txt(hl7_message: str) -> str:
 
         lines = [f"FileName: {amostra_id}"]
         for key, (val, uni, flg) in sorted(resultados.items()):
-            linha = f"{key}: {val}"
+            linha = f"{key}: {valor_com_virgula(val)}"
             if uni:
                 linha += f" {uni}"
             if flg:

@@ -124,11 +124,26 @@ def format_thousands(value_str: str) -> str:
     if num == int(num):
         formatted = f"{int(num):,}".replace(",", ".")
     else:
-        formatted = f"{num:,}".replace(",", ".")
+        # Sobra decimal: 4090.5 → 4.090,5 (ponto é milhar, vírgula é decimal).
+        formatted = f"{num:,}".replace(",", "_").replace(".", ",").replace("_", ".")
 
     if has_asterisk:
         formatted = "*" + formatted
     return formatted + suffix
+
+
+# Número com ponto decimal, com ou sem marcas em volta (*, <, >, H, L...).
+_NUMERO_COM_PONTO = re.compile(r"^([*<>]*\s*[-+]?\d+)\.(\d+\s*[*?A-Za-z]*)$")
+
+
+def valor_com_virgula(valor: str) -> str:
+    """
+    Troca o ponto decimal da máquina por vírgula: no Vida, ponto é separador de
+    milhar ("1.012" seria lido como 1012). Só para valor cru da máquina, nunca
+    para o que já passou por format_thousands. Texto que não é número com ponto
+    fica como está. Ex.: '182.4' → '182,4'; '*13.4L' → '*13,4L'
+    """
+    return _NUMERO_COM_PONTO.sub(r"\1,\2", valor or "")
 
 
 def separar_marcas(valor: str) -> Tuple[str, str, str]:

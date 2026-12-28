@@ -37,7 +37,7 @@ import requests
 # Adiciona raiz do projeto ao path para importar shared
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from shared import base_analisador
-from shared.base_analisador import BaseAnalisador
+from shared.base_analisador import BaseAnalisador, valor_com_virgula
 
 # ═══════════════════════════════════════════════════════════
 # PROTOCOLO
@@ -239,7 +239,8 @@ def valor_invalido(valor: str) -> bool:
 def parse_resultado(mensagem: str) -> Dict[str, Any]:
     """
     ORU^R01 de paciente -> {"tag_id", "results": [{"code", "value", "unit"}]}.
-    Etiqueta em OBR.2, código do item em OBX.4, valor em OBX.5, unidade em OBX.6.
+    Etiqueta em OBR.2, código do item em OBX.4, valor em OBX.5 (vai com
+    vírgula decimal), unidade em OBX.6.
     """
     tag_id = campo(campos_do_segmento(mensagem, "OBR"), 2)
     resultados: List[Dict[str, str]] = []
@@ -256,7 +257,7 @@ def parse_resultado(mensagem: str) -> Dict[str, Any]:
         if valor_invalido(valor):
             descartados.append(codigo)
             continue
-        resultados.append({"code": codigo, "value": valor, "unit": campo(campos, 6)})
+        resultados.append({"code": codigo, "value": valor_com_virgula(valor), "unit": campo(campos, 6)})
 
     if descartados:
         logging.info(f"Itens sem valor válido descartados ({tag_id}): {descartados}")
